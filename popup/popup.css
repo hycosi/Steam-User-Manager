@@ -84,6 +84,8 @@ input::placeholder { color: var(--faint); opacity: 1; }
 .row-actions { display: flex; align-items: center; gap: 5px; }
 .row-actions .button { min-height: 32px; padding: 6px 12px; font-size: 12px; }
 .row-actions .icon-button { width: 30px; height: 32px; }
+.profile-refresh svg { width: 16px; height: 16px; }
+.profile-refresh:disabled svg { animation: spin .8s linear infinite; }
 .browser-mark { display: inline-flex; align-items: center; gap: 5px; color: var(--accent); font-size: 11px; white-space: nowrap; }
 .browser-mark::before { content: ''; width: 5px; height: 5px; background: currentColor; border-radius: 50%; }
 .empty-state { padding: 32px 0; }
@@ -98,7 +100,7 @@ input::placeholder { color: var(--faint); opacity: 1; }
 .section-heading h2 { font-size: 16px; }
 .backup-block > p { color: var(--muted); font-size: 13px; line-height: 1.55; }
 .backup-block .backup-meta { color: var(--text); margin: 14px 0; font-size: 13px; font-variant-numeric: tabular-nums; }
-.backup-block > .button { margin-top: 14px; }
+.backup-block > .button, .backup-block form .button { margin-top: 14px; }
 .backup-block .backup-meta + .button { margin-top: 0; }
 .backup-block .privacy-note { font-size: 12px; color: var(--faint); margin-top: 14px; }
 .selected-file { display: flex; align-items: center; gap: 8px; margin-top: 18px; font-size: 12px; color: var(--muted); }
@@ -184,5 +186,5 @@ details > p { margin-top: 12px; font-size: 12px; line-height: 1.6; }
 .skeleton-avatar { width: 44px; height: 44px; background: var(--raised); border-radius: 8px; }
 .skeleton-text { width: 145px; height: 30px; background: var(--surface); border-radius: 4px; }
 @media (min-width: 760px) { .tab-mode .backup-grid { grid-template-columns: 1fr 1fr; align-items: stretch; } .tab-mode .backup-grid:has(#import-preview:not([hidden])) { grid-template-columns: 1fr; } .tab-mode .account-row { grid-template-columns: 28px 44px minmax(0,1fr) auto; } }
-@media (max-width: 430px) { :root { --pad: 16px; } .app-header { min-height: 60px; } .brand { gap: 10px; font-size: 13px; } .brand img { width: 38px; } .title-row { gap: 10px; } .button { min-height: 40px; padding-inline: 12px; } .account-row { gap: 10px; min-height: 88px; } .row-actions .button { min-height: 36px; padding-inline: 10px; } .row-actions .icon-button { min-height: 36px; } .account-subline { flex-wrap: wrap; gap: 5px 7px; } .account-name { font-size: 13px; } .sheet { padding: 20px; } .backup-block { padding: 16px; } .navigation { gap: 20px; } .detail-actions { gap: 6px; } .detail-actions .button { padding-inline: 10px; } .actions { flex-direction: column; align-items: start; } .app-footer { font-size: 11px; } }
-@media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
+@media (max-width: 430px) { :root { --pad: 16px; } .app-header { min-height: 60px; } .brand { gap: 10px; font-size: 13px; } .brand img { width: 38px; } .title-row { gap: 10px; } .button { min-height: 40px; padding-inline: 12px; } .account-row { gap: 10px; min-height: 88px; } .row-actions .button { min-height: 36px; padding-inline: 10px; } .row-actions .icon-button { min-height: 36px; } .row-actions .profile-refresh { display: none; } .account-subline { flex-wrap: wrap; gap: 5px 7px; } .account-name { font-size: 13px; } .sheet { padding: 20px; } .backup-block { padding: 16px; } .navigation { gap: 20px; } .detail-actions { gap: 6px; } .detail-actions .button { padding-inline: 10px; } .actions { flex-direction: column; align-items: start; } .app-footer { font-size: 11px; } }
+@media (prefers-reduced-motion: reduce) { .spinner, .profile-refresh:disabled svg { animation: none; } }

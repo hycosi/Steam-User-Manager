@@ -3,7 +3,7 @@
   "minimum_chrome_version": "120",
   "name": "Steam User Manager",
   "short_name": "SUM",
-  "version": "0.2.6",
+  "version": "0.3.0",
   "description": "Manage Steam accounts, isolated Steam tabs, Steam Guard codes and mobile confirmations.",
   "background": { "service_worker": "background.js" },
   "action": {
@@ -12,7 +12,7 @@
     "default_title": "SUM"
   },
   "icons": { "16": "icon16.png", "48": "icon48.png", "128": "icon128.png" },
-  "permissions": ["tabs", "storage", "cookies", "alarms", "webRequest", "declarativeNetRequestWithHostAccess"],
+  "permissions": ["tabs", "storage", "unlimitedStorage", "cookies", "alarms", "webRequest", "declarativeNetRequestWithHostAccess"],
   "host_permissions": ["https://*.steamcommunity.com/*", "https://*.steampowered.com/*", "https://*.steam.tv/*"],
   "content_scripts": [
     {

@@ -22,7 +22,7 @@
     const write = (key, value) => {
       key = String(key); value = String(value);
       const copy = {...values, [key]: value};
-      if (JSON.stringify(copy).length > 5 * 1024 * 1024) throw new DOMException('Account storage quota exceeded.', 'QuotaExceededError');
+      if (JSON.stringify(copy).length > 5 * 1024 * 1024) throw new DOMException('Превышен размер хранилища аккаунта.', 'QuotaExceededError');
       values[key] = value;
       change('setItem', key, value);
     };

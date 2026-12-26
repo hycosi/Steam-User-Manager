@@ -3,7 +3,7 @@
   'use strict';
   const C = globalThis.SUMCore;
   const FORMAT = 'steam-user-manager';
-  const MAX_BYTES = 20 * 1024 * 1024;
+  const MAX_BYTES = 20 * 1024 * 1024, MAX_ACCOUNTS = 1000;
   const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
   const fail = message => { throw new Error(message); };
   function text(value, label, max, optional = false) {
@@ -89,9 +89,10 @@
     }
     return result;
   }
+  const size = value => new TextEncoder().encode(JSON.stringify(value)).length;
   async function read(document) {
     if (!object(document) || document.format !== FORMAT || document.version !== 1 || !Array.isArray(document.accounts)) fail('Выберите JSON-резервную копию Steam User Manager версии 1.');
-    if (JSON.stringify(document).length > MAX_BYTES || document.accounts.length > 1000) fail('Резервная копия слишком большая (максимум 20 МБ и 1 000 аккаунтов).');
+    if (size(document) > MAX_BYTES || document.accounts.length > MAX_ACCOUNTS) fail('Резервная копия слишком большая (максимум 20 МБ и 1 000 аккаунтов).');
     const results = [], logins = new Set(), steamids = new Set();
     for (const item of document.accounts) {
       const parsed = await account(item);
@@ -109,6 +110,52 @@
         return result;
       })};
   }
+  // read() must accept every exported file. Site data is the only part that grows large, and Steam can
+  // recreate it, so the largest localStorage goes first. Returns the number of accounts exported without it.
+  function fit(document) {
+    if (document.accounts.length > MAX_ACCOUNTS) fail('В одну резервную копию помещается не больше 1 000 аккаунтов.');
+    let total = size(document), trimmed = 0;
+    const largest = document.accounts.map(account => ({account, bytes: size(account.storage.local)})).sort((a, b) => b.bytes - a.bytes);
+    for (const {account, bytes} of largest) {
+      if (total <= MAX_BYTES) break;
+      account.storage.local = {}; total -= bytes - 2; trimmed++;
+    }
+    if (total > MAX_BYTES) fail('Данные аккаунтов не помещаются в резервную копию (максимум 20 МБ).');
+    return trimmed;
+  }
+  // Optional password protection: PBKDF2-SHA256 derives an AES-256-GCM key, whose tag also detects tampering.
+  const ITERATIONS = 600000;
+  function toBase64(bytes) {
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return btoa(binary);
+  }
+  const fromBase64 = value => Uint8Array.from(atob(value), char => char.charCodeAt(0));
+  async function deriveKey(password, salt, iterations) {
+    const material = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveKey']);
+    return crypto.subtle.deriveKey({name: 'PBKDF2', hash: 'SHA-256', salt, iterations}, material,
+      {name: 'AES-GCM', length: 256}, false, ['encrypt', 'decrypt']);
+  }
+  async function encrypt(document, password) {
+    const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
+    const key = await deriveKey(password, salt, ITERATIONS);
+    const data = await crypto.subtle.encrypt({name: 'AES-GCM', iv}, key, new TextEncoder().encode(JSON.stringify(document)));
+    return {format: FORMAT, version: 1, encrypted: true, kdf: 'PBKDF2-SHA256', cipher: 'AES-256-GCM', iterations: ITERATIONS,
+      salt: toBase64(salt), iv: toBase64(iv), data: toBase64(new Uint8Array(data))};
+  }
+  async function decrypt(document, password) {
+    if (!object(document) || document.format !== FORMAT || document.version !== 1 || document.encrypted !== true ||
+        document.kdf !== 'PBKDF2-SHA256' || document.cipher !== 'AES-256-GCM' ||
+        !Number.isInteger(document.iterations) || document.iterations < 1 || document.iterations > 5000000) {
+      fail('Неподдерживаемый формат зашифрованной резервной копии.');
+    }
+    if (typeof password !== 'string' || !password) fail('Введите пароль резервной копии.');
+    try {
+      const key = await deriveKey(password, fromBase64(document.salt), document.iterations);
+      const data = await crypto.subtle.decrypt({name: 'AES-GCM', iv: fromBase64(document.iv)}, key, fromBase64(document.data));
+      return JSON.parse(new TextDecoder().decode(data));
+    } catch { return fail('Неверный пароль или повреждённый файл.'); }
+  }
   function plan(incoming, existing, overwrite = false) {
     const entries = incoming.map(account => {
       const matches = Object.entries(existing).filter(([, saved]) => saved.login === account.login || saved.steamid === account.steamid);
@@ -120,5 +167,5 @@
       updated: entries.filter(item => item.action === 'update').length, skipped: entries.filter(item => item.action === 'skip').length,
       accounts: entries.map(item => ({login: item.account.login, action: item.action}))}};
   }
-  globalThis.SUMBackup = {read, create, plan, MAX_BYTES};
+  globalThis.SUMBackup = {read, create, fit, encrypt, decrypt, plan, MAX_BYTES};
 })();

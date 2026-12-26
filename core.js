@@ -70,6 +70,10 @@
     if (live(cookie)) jar.push(cookie);
     return true;
   }
+  // Steam session cookies start with their owner's SteamID: "7656…%7C%7Ctoken".
+  const isLoginCookie = cookie => /^steam(LoginSecure|Refresh_steam)$/.test(cookie.name);
+  const cookieOwner = cookie => isLoginCookie(cookie) &&
+    /^(\d{17})(?:%7C%7C|\|\|)/i.exec(cookie.value)?.[1] || null;
   const escapeRegex = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   function cookieRules(jar, condition, startId = 1) {
     const hosts = new Set([...domains, 'store.steampowered.com', 'login.steampowered.com',
@@ -130,5 +134,5 @@
       byte => byte.toString(16).padStart(2, '0')).join('');
   }
   globalThis.SUMCore = {domains, domainMatches, pathMatches, isSteamURL, live, cookiesFor, parseCookie,
-    putCookie, cookieRules, secretBytes, authCode, confirmationKey, sha1};
+    putCookie, isLoginCookie, cookieOwner, cookieRules, secretBytes, authCode, confirmationKey, sha1};
 })();

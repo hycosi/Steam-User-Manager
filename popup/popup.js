@@ -1,8 +1,9 @@
 ﻿'use strict';
 const $ = selector => document.querySelector(selector);
 const svgNS = 'http://www.w3.org/2000/svg';
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const state = {accounts: [], activeId: null, version: ''};
-let detail = null, editId = null, pendingBackup = null, previewToken = 0;
+let detail = null, editId = null, pendingBackup = null, encryptedBackup = null, previewToken = 0;
 let guardExpiresAt = 0, guardBusy = false, guardTimer, toastTimer, menuReturnFocus, bookmarkEditN = null;
 const plural = count => `${count} ${count % 100 >= 11 && count % 100 <= 14 ? 'аккаунтов' : count % 10 === 1 ? 'аккаунт' : [2,3,4].includes(count % 10) ? 'аккаунта' : 'аккаунтов'}`;
 const icon = name => {
@@ -26,20 +27,27 @@ function safeImage(url) {try {const value=new URL(url);return value.protocol==='
 function avatar(account) {
   const fallback=()=>node('div','avatar avatar-fallback',(account.name || account.login || '?').slice(0,1).toUpperCase());
   const url=safeImage(account.avatar);if(!url)return fallback();
-  const image=node('img','avatar');image.src=url;image.alt='';image.addEventListener('error',()=>image.replaceWith(fallback()),{once:true});return image;
+  const image=node('img','avatar');image.src=url;image.alt='';image.addEventListener('error',()=>{const initial=fallback();initial.id=image.id;image.replaceWith(initial);},{once:true});return image;
+}
+// Typing only toggles rows: rebuilding them would restart every background video.
+function filterAccounts() {
+  const query=$('#search_acc').value.trim().toLowerCase();let shown=0;
+  for(const row of document.querySelectorAll('#accounts-list .account-row')) {
+    const account=accountById(row.dataset.id);
+    row.hidden=![account?.login,account?.name].some(value=>String(value||'').toLowerCase().includes(query));
+    if(!row.hidden)shown++;
+  }
+  $('#account-count').textContent=query?`${shown} из ${state.accounts.length}`:plural(state.accounts.length);
+  $('#empty-state').hidden=state.accounts.length>0;$('#no-results').hidden=!state.accounts.length || shown>0;
 }
 function render() {
-  const query=$('#search_acc').value.trim().toLowerCase();
-  const shown=state.accounts.filter(account=>[account.login,account.name].some(value=>String(value||'').toLowerCase().includes(query)));
-  $('#account-count').textContent=query?`${shown.length} из ${plural(state.accounts.length)}`:plural(state.accounts.length);
   $('#export-count').textContent=plural(state.accounts.length);
   const inventory=[['Пароли',state.accounts.filter(account=>account.hasPassword).length],['Steam Guard',state.accounts.filter(account=>account.secret.shared).length],['Данные подтверждений',state.accounts.filter(account=>account.secret.identity).length],['Сохранённые сессии',state.accounts.filter(account=>account.hasSession).length],['Ссылки',state.accounts.reduce((count,account)=>count+account.tabs.length,0)]];
   $('#backup-inventory').replaceChildren(...inventory.map(([label,value])=>{const row=node('div');row.append(node('dt',null,label),node('dd',null,String(value)));return row;}));
   $('#export-accounts').disabled=!state.accounts.length;
   $('#app-version').textContent=`v${state.version}`;
   const list=$('#accounts-list');list.replaceChildren();list.setAttribute('aria-busy','false');
-  $('#empty-state').hidden=state.accounts.length>0;$('#no-results').hidden=!state.accounts.length || shown.length>0;
-  for(const account of shown) {
+  for(const account of state.accounts) {
     const row=node('article','account-row user');row.dataset.id=account.id;
     const photo=node('button','avatar-button');photo.type='button';photo.setAttribute('aria-label',`Открыть данные ${account.login}`);photo.append(avatar(account));photo.addEventListener('click',()=>showDetails(account.id).catch(error=>toast(error.message,true)));
     const identity=node('div','account-identity');
@@ -53,15 +61,16 @@ function render() {
     const actions=node('div','row-actions');
     const open=node('button','button','Открыть');open.type='button';open.title=`Открыть ${account.login} в отдельной сессии Steam`;open.addEventListener('click',()=>runAccount('go_over',account.id,open));
     const more=node('button','icon-button');more.type='button';more.append(icon('more'));more.setAttribute('aria-label',`Действия с ${account.login}`);more.setAttribute('aria-haspopup','menu');more.addEventListener('click',event=>{event.stopPropagation();showMenu(account,more);});
-    actions.append(open,more);
+    const update=node('button','icon-button profile-refresh');update.type='button';update.append(icon('refresh'));update.title='Обновить аватар, ник и фон';update.setAttribute('aria-label',`Обновить профиль ${account.login}`);update.addEventListener('click',()=>runAccount('refresh',account.id,update));
+    actions.append(open,update,more);
     const quick=node('div','quick-actions');
     const quickButton=(glyph,label,handler,className='')=>{const button=node('button',`quick-button ${className}`.trim());button.type='button';button.append(icon(glyph));button.title=label;button.setAttribute('aria-label',`${label}: ${account.login}`);button.addEventListener('click',handler);return button;};
     quick.append(
       quickButton('user','Сделать основным в браузере',()=>runAccount('switch',account.id),state.activeId===account.id?'active':''),
       quickButton('open','Открыть в новой вкладке',()=>runAccount('go_over',account.id)),
-      quickButton('refresh','Войти заново',()=>reauthorize(account.id).catch(error=>toast(error.message,true)))
+      quickButton('login','Войти заново',()=>reauthorize(account.id).catch(error=>toast(error.message,true)))
     );
-    const videoUrl=safeImage(account.video);
+    const videoUrl=reducedMotion.matches?null:safeImage(account.video);
     if(videoUrl){
       row.classList.add('has-bg');
       const video=node('video','row-bg');video.src=videoUrl;video.muted=true;video.loop=true;video.autoplay=true;video.playsInline=true;video.setAttribute('aria-hidden','true');video.addEventListener('error',()=>{video.remove();row.classList.remove('has-bg');},{once:true});row.append(video);
@@ -69,6 +78,7 @@ function render() {
     if(state.activeId===account.id)row.classList.add('is-active');
     row.append(quick,photo,identity,actions);list.append(row);
   }
+  filterAccounts();
 }
 async function loadState() {Object.assign(state,await request({type:'ui:state'}));render();}
 function showView(view) {
@@ -90,7 +100,8 @@ function showMenu(account,anchor) {
     ['shield','Steam Guard и ссылки',()=>showDetails(account.id)],
     ...(account.secret.identity?[['check','Подтверждения',()=>runAccount('confirm',account.id)]]:[]),
     ['edit','Редактировать',()=>editAccount(account.id)],
-    ['refresh','Войти заново',()=>reauthorize(account.id)],
+    ['refresh','Обновить профиль',()=>runAccount('refresh',account.id)],
+    ['login','Войти заново',()=>reauthorize(account.id)],
     ['trash','Удалить аккаунт',()=>deleteAccount(account.id)]
   ];
   for(const [glyph,label,action]of items){const button=node('button','menu-item',label);button.prepend(icon(glyph));button.setAttribute('role','menuitem');button.type='button';button.addEventListener('click',()=>{closeMenu();Promise.resolve(action()).catch(error=>toast(error.message,true));});menu.append(button);}
@@ -98,7 +109,7 @@ function showMenu(account,anchor) {
 }
 async function runAccount(type,id,button) {
   if(button)button.disabled=true;
-  try {await request({type,id,active:true});if(type==='switch'){await loadState();toast('Аккаунт выбран для обычных вкладок Steam.');}if(type==='refresh'){await loadState();toast('Профиль обновлён.');}}
+  try {await request({type,id,active:true});if(type==='switch'){await loadState();toast('Аккаунт выбран для обычных вкладок Steam.');}if(type==='refresh')toast('Профиль обновлён.');}
   catch(error){toast(error.message,true);}finally{if(button)button.disabled=false;}
 }
 function addAccount() {
@@ -120,7 +131,7 @@ async function reauthorize(id) {
   const account=accountById(id);if(!account)return;
   if(!account.hasPassword)return editAccount(id);
   showAuth({login:account.login,data:{waiting:true,message:'Подключение к Steam…'}});
-  request({type:'re_auth',id}).catch(error=>toast(error.message,true));
+  request({type:'re_auth',id}).catch(error=>{$('#auth-dialog').close();toast(error.message,true);});
 }
 async function cancelAuth() {await request({type:'cancel'});$('#auth-dialog').close();}
 function confirmAction(title,message,label='Подтвердить') {
@@ -139,14 +150,15 @@ async function showDetails(id) {
   const image=avatar(detail);image.id='detail-avatar';$('#detail-avatar').replaceWith(image);
   $('#copy-steamid').textContent=detail.steamid;$('#detail-confirm').disabled=!detail.secret.identity;$('#detail-confirm').title=detail.secret.identity?'':'Добавьте identity_secret для подтверждений';
   renderBookmarks();openDialog('#detail-dialog');clearInterval(guardTimer);guardExpiresAt=0;$('#guard-code').textContent='—';$('#guard-time').textContent='';$('#guard-fill').style.width='0%';
-  $('#copy-guard').disabled=true;$('#guard-help').textContent=detail.secret.shared?'Нажмите на код, чтобы скопировать.':'Добавьте shared_secret или импортируйте maFile, чтобы получать коды.';
+  $('#copy-guard').disabled=true;$('#guard-help').textContent=detail.secret.shared?guardHelp:'Добавьте shared_secret или импортируйте maFile, чтобы получать коды.';
   if(detail.secret.shared){await refreshGuard();guardTimer=setInterval(tickGuard,200);}
 }
+const guardHelp='Нажмите на код, чтобы скопировать.';
 async function refreshGuard() {
   if(guardBusy || !detail || !$('#detail-dialog').open)return;
   guardBusy=true;const id=detail.id;
-  try {const result=await request({type:'guard:code',id});if(detail?.id!==id || !$('#detail-dialog').open)return;$('#guard-code').textContent=result.code;$('#copy-guard').disabled=false;guardExpiresAt=result.expiresAt;tickGuard();}
-  catch(error){$('#copy-guard').disabled=true;$('#guard-help').textContent=error.message;guardExpiresAt=Date.now()+5000;}
+  try {const result=await request({type:'guard:code',id});if(detail?.id!==id || !$('#detail-dialog').open)return;$('#guard-code').textContent=result.code;$('#guard-help').textContent=guardHelp;$('#copy-guard').disabled=false;guardExpiresAt=result.expiresAt;tickGuard();}
+  catch(error){if(detail?.id!==id)return;$('#guard-code').textContent='—';$('#copy-guard').disabled=true;$('#guard-help').textContent=error.message;guardExpiresAt=Date.now()+5000;}
   finally{guardBusy=false;}
 }
 function tickGuard() {
@@ -162,7 +174,8 @@ function renderBookmarks() {
     const clean=node('button','icon-button');clean.append(icon('refresh'));clean.type='button';clean.setAttribute('aria-label',`Очистить данные сайта ${entry.hostname}`);clean.title=`Очистить данные ${entry.hostname}`;
     clean.addEventListener('click',async()=>{try{if(!await confirmAction(`Очистить ${entry.hostname}?`,'Cookies и данные этого сайта для выбранного аккаунта будут удалены. Остальные аккаунты останутся на месте.','Очистить'))return;await request({type:'clean_db',id:detail.id,n:entry.n});toast('Данные сайта очищены.');}catch(error){toast(error.message,true);}});
     const remove=node('button','icon-button');remove.append(icon('trash'));remove.type='button';remove.setAttribute('aria-label',`Удалить ссылку ${entry.hostname}`);remove.addEventListener('click',async()=>{try{await request({type:'removeHref',id:detail.id,n:entry.n});detail=await request({type:'account:details',id:detail.id});renderBookmarks();}catch(error){toast(error.message,true);}});
-    row.append(icon('link'),link,clean,edit,remove);list.append(row);
+    // Other sites use the browser's own session, which the extension cannot clear.
+    row.append(icon('link'),link,...(entry.steam?[clean]:[]),edit,remove);list.append(row);
   }
 }
 async function copy(text) {try{await navigator.clipboard.writeText(text);toast('Скопировано.');}catch{toast('Не удалось скопировать. Откройте расширение в отдельной вкладке.',true);}}
@@ -182,18 +195,20 @@ $('#expand').hidden=document.body.classList.contains('tab-mode');
 $('#expand').addEventListener('click',()=>chrome.tabs.create({url:chrome.runtime.getURL('popup/popup.html?tab=1')}));
 $('.brand').addEventListener('click',event=>{event.preventDefault();showView('accounts');});
 document.querySelectorAll('[data-view]').forEach(button=>button.addEventListener('click',()=>showView(button.dataset.view)));
-$('#search_acc').addEventListener('input',render);$('#add-account').addEventListener('click',addAccount);$('#empty-add').addEventListener('click',addAccount);$('#empty-import').addEventListener('click',()=>{showView('backup');$('#choose-backup').click();});
+$('#search_acc').addEventListener('input',filterAccounts);$('#add-account').addEventListener('click',addAccount);$('#empty-add').addEventListener('click',addAccount);$('#empty-import').addEventListener('click',()=>{showView('backup');$('#choose-backup').click();});
 document.querySelectorAll('[data-close]').forEach(button=>button.addEventListener('click',()=>button.closest('dialog').close()));
 $('#toggle-password').addEventListener('click',()=>{const show=$('#password').type==='password';$('#password').type=show?'text':'password';$('#toggle-password').textContent=show?'Скрыть':'Показать';});
 $('#account-form').addEventListener('submit',async event=>{
   event.preventDefault();$('#account-form-error').hidden=true;
   const data={account_name:$('#account_name').value.trim()};
-  for(const key of ['password','twofacode','shared_secret','identity_secret','device_id'])if($('#'+key).value)data[key]=$('#'+key).value;
+  if($('#password').value)data.password=$('#password').value;
+  for(const key of ['twofacode','shared_secret','identity_secret','device_id']){const value=$('#'+key).value.trim();if(value)data[key]=value;}
   const type=editId?'edit_acc':'add_acc';$('#save').disabled=true;
   try {
-    showAuth({login:data.account_name,data:{waiting:true,message:type==='add_acc'?'Подключение к Steam…':'Сохранение аккаунта…'}});
-    await request({type,data});
-  }catch(error){showAuth({login:data.account_name,data:{message:error.message}});}
+    // Once the data is accepted the worker reports login progress and showAuth() replaces this form.
+    const result=await request({type,data});
+    if(result.saved){$('#account-dialog').close();await loadState();toast('Изменения сохранены.');}
+  }catch(error){errorIn('#account-form-error',error);}
   finally{$('#save').disabled=false;}
 });
 $('#import-mafile').addEventListener('click',()=>$('#mafile-input').click());
@@ -220,20 +235,37 @@ $('#detail-clear').addEventListener('click',async()=>{try{if(!await confirmActio
 $('#bookmark-form').addEventListener('submit',async event=>{event.preventDefault();$('#bookmark-error').hidden=true;try{const n=bookmarkEditN ?? Array.from({length:18},(_,i)=>i).find(i=>!detail.urls.some(entry=>entry.n===i));if(n===undefined)throw new Error('Можно сохранить до 18 ссылок.');const result=await request({type:'addHref',id:detail.id,n,href:$('#bookmark-url').value.trim()});if(!result)throw new Error('Укажите корректную ссылку http или https.');bookmarkEditN=null;$('#bookmark-form').reset();detail=await request({type:'account:details',id:detail.id});renderBookmarks();await loadState();}catch(error){errorIn('#bookmark-error',error);}});
 $('#confirm-no').addEventListener('click',()=>$('#confirm-dialog').close('no'));$('#confirm-yes').addEventListener('click',()=>$('#confirm-dialog').close('yes'));
 // JSON backups are created only in response to the user's explicit export click.
-$('#export-accounts').addEventListener('click',async()=>{
-  const button=$('#export-accounts');button.disabled=true;
+$('#export-form').addEventListener('submit',async event=>{
+  event.preventDefault();
+  const button=$('#export-accounts'),password=$('#export-password').value,count=state.accounts.length;button.disabled=true;
   try {
-    const backup=await request({type:'backup:export'}),blob=new Blob([JSON.stringify(backup,null,2)],{type:'application/json'});
+    const {backup,trimmed}=await request({type:'backup:export',password}),blob=new Blob([JSON.stringify(backup,null,2)],{type:'application/json'});
     const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=`steam-user-manager-${new Date().toISOString().slice(0,10)}.json`;link.click();setTimeout(()=>URL.revokeObjectURL(url),60000);
-    toast(`Экспортировано: ${plural(backup.accounts.length)}.`);
+    $('#export-password').value='';toast(`Экспортировано: ${plural(count)}${password?', файл зашифрован':''}.${trimmed?` Без данных сайтов (localStorage): ${plural(trimmed)}, иначе файл превысил бы 20 МБ.`:''}`);
   }catch(error){toast(error.message,true);}finally{button.disabled=!state.accounts.length;}
 });
 $('#choose-backup').addEventListener('click',()=>$('#backup-file').click());
 $('#backup-file').addEventListener('change',async event=>{
   const file=event.target.files[0];event.target.value='';if(!file)return;
-  pendingBackup=null;previewToken++;$('#apply-import').disabled=true;$('#import-preview').hidden=true;$('#backup-error').hidden=true;$('#backup-result').hidden=true;$('#overwrite-accounts').checked=false;
-  try {if(file.size>20*1024*1024)throw new Error('Файл слишком большой. Максимальный размер — 20 МБ.');pendingBackup=JSON.parse(await file.text());$('#import-filename').textContent=file.name;await updatePreview();}
+  pendingBackup=null;encryptedBackup=null;previewToken++;$('#apply-import').disabled=true;$('#import-preview').hidden=true;$('#decrypt-form').hidden=true;$('#import-password').value='';$('#backup-error').hidden=true;$('#backup-result').hidden=true;$('#overwrite-accounts').checked=false;
+  try {
+    // Formatting and encryption make the file larger than the document, whose exact limit the worker checks.
+    if(file.size>40*1024*1024)throw new Error('Файл слишком большой. Максимальный размер — 20 МБ.');
+    const data=JSON.parse(await file.text());$('#import-filename').textContent=file.name;
+    if(data?.encrypted){encryptedBackup=data;$('#decrypt-form').hidden=false;$('#import-password').focus();return;}
+    pendingBackup=data;await updatePreview();
+  }
   catch(error){errorIn('#backup-error',error instanceof SyntaxError?new Error('Не удалось прочитать файл: некорректный JSON.'):error);}
+});
+$('#decrypt-form').addEventListener('submit',async event=>{
+  event.preventDefault();const source=encryptedBackup,button=$('#decrypt-backup');if(!source)return;
+  button.disabled=true;$('#backup-error').hidden=true;
+  try {
+    const data=await request({type:'backup:decrypt',backup:source,password:$('#import-password').value});
+    if(encryptedBackup!==source)return;
+    encryptedBackup=null;$('#decrypt-form').hidden=true;$('#import-password').value='';pendingBackup=data;await updatePreview();
+  }catch(error){if(encryptedBackup===source){errorIn('#backup-error',error);$('#import-password').select();}}
+  finally{button.disabled=false;}
 });
 $('#overwrite-accounts').addEventListener('change',updatePreview);
 $('#apply-import').addEventListener('click',async()=>{
@@ -252,7 +284,6 @@ document.addEventListener('keydown',event=>{
 chrome.runtime.onMessage.addListener(message=>{
   if(message.type==='auth')showAuth(message);
   if(message.type==='accounts:changed' || message.type==='active' || message.type==='refresh')loadState().catch(error=>toast(error.message,true));
-  if(message.type==='sum:error')toast(message.message,true);
 });
 for(let i=0;i<3;i++){const row=node('div','skeleton-row');row.append(node('div','skeleton-avatar'),node('div','skeleton-text'));$('#accounts-list').append(row);}
 Promise.all([loadState(),request({type:'getAuthState'})]).then(([,message])=>{if(message && !message.data.success)showAuth(message);}).catch(error=>{$('#account-count').textContent='Не удалось загрузить аккаунты';toast(error.message,true);});
