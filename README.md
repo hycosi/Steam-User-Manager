@@ -4,17 +4,17 @@ English | [Русский](#русская-версия)
 
 A Manifest V3 extension for Chrome and Edge 120+: manage multiple Steam accounts in one browser, open isolated tab sessions, generate Steam Guard codes, and handle mobile confirmations. Works only on Steam domains and does not require Node.js to use.
 
-> The extension interface is currently in Russian (UI labels are shown alongside English descriptions below).
+The interface supports **English** and **Russian** (auto-detected from the browser language and switchable anytime via the **EN / RU** button in the header).
 
 ## Features
 
-- **Account list** with avatar, Steam level, and animated profile background (respects system reduced-motion settings). Search by name or login (`/`).
-- **Quick actions** on each row: set as the main browser account, open in a new isolated tab, or re-login on the left of the avatar; **Open** (`Открыть`), **Refresh profile**, and **⋯** menu on the right.
-- **Isolated sessions.** **Open** (`Открыть`) launches a tab with its own cookies and `localStorage` for that account without affecting other accounts or the browser's main session.
+- **Account list** with avatar, Steam level, and animated profile background (respects reduced-motion preferences). Search by name or login (`/`).
+- **Quick actions** on each row: set as main browser account, open in a new isolated tab, or re-login (left of the avatar); **Open**, **Refresh profile**, and **⋯** menu (right).
+- **Isolated sessions.** **Open** creates a tab with its own cookies and `localStorage` for the selected account without affecting other accounts or the browser's normal session.
 - **Steam Guard:** 5-character code with a countdown timer and click-to-copy. Requires `shared_secret` (can be imported from a `.maFile`).
-- **Confirmations** for trades and market listings on a dedicated page (requires `identity_secret` and `device_id`).
+- **Confirmations** for trades and market listings in a dedicated window (requires `identity_secret` and `device_id`).
 - **Account bookmarks:** up to 18 links per account, with site data clearing for Steam URLs.
-- **Backups:** export and import all accounts in a single JSON file with a preview before applying and optional password encryption.
+- **Backup:** export and import all accounts in a single JSON file with a preview before applying and optional password encryption.
 
 ## Installation
 
@@ -23,34 +23,35 @@ A Manifest V3 extension for Chrome and Edge 120+: manage multiple Steam accounts
 3. Enable **Developer mode** → **Load unpacked** → select the folder containing `manifest.json`.
 4. Pin the extension to the browser toolbar.
 
-**Updating:** replace the files in the same folder and click the reload button on the extension card. Your accounts and data will be preserved. Before switching folders or browsers, export a JSON backup first. Installing from another folder or a browser store creates a separate extension ID and separate storage.
+**Updating:** replace the files in the same folder and click the reload button on the extension card. Your accounts and data are preserved. Before changing folders or browsers, export a JSON backup first. Installing from another folder or a browser store creates a separate extension ID and separate storage.
 
 ## Usage
 
 | Action | How |
 | --- | --- |
-| Add an account | **Добавить** (Add) → Steam login and password. Enter a Steam Guard code or approve the sign-in in the Steam mobile app. Import a `.maFile` via **Импорт maFile**. |
-| Open an isolated session | **Открыть** (Open) or the arrow icon on the account row. |
+| Add an account | **Add** → Steam login and password. Enter a Steam Guard code or approve the sign-in in the Steam mobile app. Import a `.maFile` with **Import maFile**. |
+| Open an isolated session | **Open** or the arrow icon on the account row. |
 | Set as main browser account | Person icon: applies the account's cookies to the normal browser session and reloads open Steam tabs. Does not switch the desktop Steam client. |
-| Refresh avatar, name, and background | Circular arrows icon next to **Открыть**, or **⋯** → **Обновить профиль**. |
-| Re-login | Sign-in icon to the left of the avatar, **⋯** menu, or the account details dialog (**Войти заново**). |
+| Refresh avatar, name, and background | Circular arrows icon next to **Open**, or **⋯** → **Refresh profile**. |
+| Re-login | Sign-in icon to the left of the avatar, **⋯** menu, or **Re-login** in the account details dialog. |
 | Steam Guard, bookmarks, management | Click the account's name or avatar. |
+| Switch language | Click **EN / RU** in the top-right header. |
 
 ### Backups
 
-**Export:** **Резервная копия** (Backup) → **Скачать .json**. The file contains logins, **passwords, Steam Guard secrets**, cookies, and saved `localStorage`. Set an optional password to encrypt the file (`AES-256-GCM`, key derived via `PBKDF2-SHA256`). A forgotten password cannot be recovered. Without a password, everything is stored in plain text — protect the file just like your passwords. The file is generated locally and never sent anywhere.
+**Export:** **Backup** → **Download .json**. The file contains logins, **passwords, Steam Guard secrets**, cookies, and saved `localStorage`. Set an optional **File password** to encrypt the file (`AES-256-GCM`, key derived with `PBKDF2-SHA256`). A forgotten password cannot be recovered. Without a password, everything is stored in plain text — protect the file like your passwords. The file is generated locally and never sent anywhere.
 
-**Import:** **Выбрать .json**, enter the password if encrypted, review the preview (add / update / skip), and click **Импортировать**. Existing accounts are skipped by default; enable **Обновить совпадающие аккаунты** to overwrite matches. The entire file is validated before anything is applied (limit: 20 MB and 1,000 accounts). If data exceeds 20 MB on export, the largest `localStorage` entries are omitted while passwords, secrets, and cookies are always kept, and the extension notifies you.
+**Import:** **Choose .json**, enter the password if encrypted (**Decrypt**), review the list (`Add` / `Update` / `Existing`), and click **Import**. Existing accounts are skipped by default; enable **Update matching accounts** to overwrite matches. The entire file is validated before applying (limit: 20 MB and 1,000 accounts). If total data exceeds 20 MB on export, the largest `localStorage` entries are omitted while passwords, secrets, and cookies are always kept, and the extension notifies you.
 
 ## Security and Limitations
 
-- Passwords and secrets are stored locally in browser extension storage without a master password.
-- Signing out in a normal Steam tab or signing in to another account does not overwrite the previous main account's saved session. However, if Steam revokes the session token server-side upon sign-out, you will need to re-login. If the new account is already in your list, it becomes the main browser account. Incognito sign-ins do not affect the main profile.
+- Passwords and secrets are stored locally in extension storage without a master password.
+- Signing out in a normal Steam tab or signing in to another account does not overwrite the previous main account's saved session. However, if Steam revokes the session token server-side upon sign-out, you will need **Re-login**. If the new account is already in your list, it becomes the main browser account. Incognito sign-ins do not affect the main profile.
 - Content scripts only receive data for their own tab, without passwords, secrets, or `HttpOnly` cookies. Full export is restricted to extension pages.
 - Network permissions are limited to Steam and its subdomains (`steamcommunity.com`, `steampowered.com`, `steam.tv`). Bookmarks to third-party sites open with the browser's normal session.
-- Cookies, `document.cookie`, `localStorage`, and `sessionStorage` are isolated per managed tab. `IndexedDB`, `Cache Storage`, and site service workers are not isolated — these are not separate browser profiles.
-- Tabs opened directly by a site via `window.open` may make their first request before isolation rules apply. Open accounts through the extension for reliable isolation.
-- After a full browser restart, isolated tabs need to be opened again.
+- Cookies, `document.cookie`, `localStorage`, and `sessionStorage` are isolated per managed tab. `IndexedDB`, `Cache Storage`, and site service workers are not isolated — these are not full browser profiles.
+- Tabs opened directly by a site via `window.open` may send their first request before isolation rules apply. Open accounts through the extension for reliable isolation.
+- After a full browser restart, isolated tabs must be opened again.
 
 ## Sources
 
@@ -66,13 +67,15 @@ This project is not affiliated with Valve or Steam. Use on your own accounts at 
 
 Расширение Manifest V3 для Chrome и Edge 120+: несколько аккаунтов Steam в одном браузере, отдельные сессии во вкладках, коды Steam Guard и мобильные подтверждения. Работает только на сайтах Steam, Node.js для использования не нужен.
 
+Интерфейс доступен на **английском** и **русском** языках (определяется автоматически по языку браузера и переключается в любой момент кнопкой **EN / RU** в шапке).
+
 ### Возможности
 
 - **Список аккаунтов** с аватаром, уровнем и анимированным фоном профиля (учитывает настройку уменьшения движения в системе). Поиск по имени и логину (клавиша `/`).
 - **Быстрые кнопки:** слева от аватара — сделать аккаунт основным в браузере, открыть в новой вкладке, войти заново; справа — **Открыть**, **Обновить профиль** и меню **⋯**.
 - **Отдельные сессии.** **Открыть** создаёт вкладку со своими cookies и `localStorage` выбранного аккаунта; остальные аккаунты и основная сессия браузера не затрагиваются.
 - **Steam Guard:** код с таймером и копированием по клику. Нужен `shared_secret` (можно импортировать из `.maFile`).
-- **Подтверждения** обменов и торговой площадки на отдельной странице (нужны `identity_secret` и `device_id`).
+- **Подтверждения** обменов и торговой площадки в отдельном окне (нужны `identity_secret` и `device_id`).
 - **Ссылки аккаунта:** до 18 закладок на аккаунт, очистка данных сайтов Steam.
 - **Резервная копия:** экспорт и импорт всех аккаунтов одним JSON-файлом с предварительным просмотром и необязательным шифрованием паролем.
 
@@ -95,12 +98,13 @@ This project is not affiliated with Valve or Steam. Use on your own accounts at 
 | Обновить аватар, ник и фон | Иконка с круговыми стрелками рядом с **Открыть** или **⋯** → **Обновить профиль**. |
 | Войти заново | Иконка входа слева от аватара, пункт меню **⋯** или кнопка в карточке аккаунта. |
 | Steam Guard, ссылки, управление | Нажмите на имя или аватар аккаунта. |
+| Переключить язык | Нажмите **EN / RU** в правом верхнем углу окна. |
 
 #### Резервные копии
 
 **Экспорт:** **Резервная копия** → **Скачать .json**. Файл содержит логины, **пароли, секреты Steam Guard**, cookies и сохранённый `localStorage`. Задайте пароль для файла, чтобы зашифровать его (`AES-256-GCM`, ключ из пароля через `PBKDF2-SHA256`). Забытый пароль восстановить нельзя. Без пароля всё хранится в открытом виде: берегите такой файл так же, как сами пароли. Файл создаётся на устройстве и никуда не отправляется.
 
-**Импорт:** **Выбрать .json**, ввести пароль, если файл зашифрован, проверить список (добавить / обновить / пропустить), **Импортировать**. По умолчанию существующие аккаунты пропускаются; обновление включается отдельной галочкой. Файл проверяется целиком до применения; ошибка в любой записи отменяет весь импорт (лимит 20 МБ и 1 000 аккаунтов). Если данные не помещаются в 20 МБ, при экспорте из копии исключается самый крупный `localStorage`, и расширение об этом сообщает (пароли, секреты и cookies сохраняются всегда).
+**Импорт:** **Выбрать .json**, ввести пароль, если файл зашифрован (**Расшифровать**), проверить список (`Добавить` / `Обновить` / `Уже есть`), **Импортировать**. По умолчанию существующие аккаунты пропускаются; обновление включается отдельной галочкой. Файл проверяется целиком до применения; ошибка в любой записи отменяет весь импорт (лимит 20 МБ и 1 000 аккаунтов). Если данные не помещаются в 20 МБ, при экспорте из копии исключается самый крупный `localStorage`, и расширение об этом сообщает (пароли, секреты и cookies сохраняются всегда).
 
 ### Безопасность и ограничения
 

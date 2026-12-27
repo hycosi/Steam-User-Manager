@@ -1,11 +1,18 @@
 'use strict';
+const I = globalThis.SUMI18n;
+const t = (key, vars) => I.t(key, vars);
 const id = new URLSearchParams(location.search).get('id');
 const list = document.querySelector('#mobileconf_list');
 const status = document.querySelector('#status');
 const selectAll = document.querySelector('#select-all');
 const buttons = ['allow', 'cancel'].map(name => document.getElementById(name));
-let confirmations = [], busy = false;
+let confirmations = [], busy = false, currentLogin = '', lastStatusKey = 'conf.loading';
 const selected = () => [...list.querySelectorAll('input:checked')].map(input => confirmations[Number(input.dataset.index)]);
+function applyLanguage() {
+  I.applyDom();
+  document.title = currentLogin ? t('conf.pageTitleFor', {login: currentLogin}) : t('conf.pageTitle');
+  if (!busy && lastStatusKey) status.textContent = t(lastStatusKey);
+}
 function controls() {
   const count = selected().length;
   buttons.forEach(button => button.disabled = busy || !count);
@@ -21,11 +28,14 @@ async function request(message) {
   return result;
 }
 async function refresh() {
-  busy = true; controls(); status.textContent = 'Загрузка…';
+  await I.loadLang();
+  applyLanguage();
+  busy = true; controls(); lastStatusKey = 'conf.loading'; status.textContent = t('conf.loading');
   try {
     const result = await request({type: 'confirm:list'});
+    currentLogin = result.login;
     document.querySelector('#account').textContent = result.login;
-    document.title = `${result.login} :: Подтверждения`;
+    document.title = t('conf.pageTitleFor', {login: result.login});
     confirmations = result.conf || [];
     list.replaceChildren();
     for (const [index, item] of confirmations.entries()) {
@@ -42,7 +52,7 @@ async function refresh() {
         }
       }
       const description = document.createElement('div'); description.className = 'mobileconf_list_entry_description';
-      const heading = document.createElement('strong'); heading.textContent = item.headline || item.type_name || 'Подтверждение';
+      const heading = document.createElement('strong'); heading.textContent = item.headline || item.type_name || t('conf.fallbackHeading');
       description.append(heading);
       for (const line of [item.type_name, ...(item.summary || []), item.creation_time ? new Date(item.creation_time * 1000).toLocaleString() : ''].filter(Boolean)) {
         const text = document.createElement('p'); text.textContent = line; description.append(text);
@@ -50,8 +60,9 @@ async function refresh() {
       if (item.warn) { const warning = document.createElement('p'); warning.className = 'warning'; warning.textContent = item.warn; description.append(warning); }
       row.append(description); list.append(row);
     }
-    status.textContent = confirmations.length ? 'Проверьте записи перед подтверждением или отклонением.' : 'Нет ожидающих подтверждений.';
-  } catch (error) { status.textContent = error.message; }
+    lastStatusKey = confirmations.length ? 'conf.reviewHint' : 'conf.empty';
+    status.textContent = t(lastStatusKey);
+  } catch (error) { lastStatusKey = null; status.textContent = error.message; }
   finally { busy = false; controls(); }
 }
 selectAll.addEventListener('change', () => {
@@ -59,20 +70,29 @@ selectAll.addEventListener('change', () => {
 });
 for (const button of buttons) button.addEventListener('click', async () => {
   const items = selected(), operation = button.id;
-  if (!items.length || !window.confirm(`${operation === 'allow' ? 'Подтвердить' : 'Отклонить'} ${items.length} выбранных записей?`)) return;
+  const promptKey = operation === 'allow' ? 'conf.confirmPromptAllow' : 'conf.confirmPromptCancel';
+  if (!items.length || !window.confirm(t(promptKey, {count: items.length}))) return;
   busy = true; controls();
   let completed = 0;
   try {
     for (const item of items) {
-      status.textContent = `Обработка ${completed + 1} из ${items.length}…`;
+      lastStatusKey = null;
+      status.textContent = t('conf.processing', {current: completed + 1, total: items.length});
       await request({type: 'confirm:act', operation, item: {id: item.id, nonce: item.nonce}});
       completed++;
     }
     await refresh();
   } catch (error) {
     await refresh();
-    status.textContent = `Обработано: ${completed} из ${items.length}. ${error.message}`;
+    lastStatusKey = null;
+    status.textContent = t('conf.processedError', {completed, total: items.length, error: error.message});
   } finally { busy = false; controls(); }
+});
+chrome.storage?.onChanged?.addListener((changes, area) => {
+  if (area === 'local' && changes.language) {
+    I.setLang(changes.language.newValue ?? I.detectLang());
+    applyLanguage();
+  }
 });
 document.querySelector('#refresh').addEventListener('click', refresh);
 refresh();

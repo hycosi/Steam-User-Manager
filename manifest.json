@@ -4,7 +4,8 @@
   "name": "Steam User Manager",
   "short_name": "SUM",
   "version": "0.3.0",
-  "description": "Manage Steam accounts, isolated Steam tabs, Steam Guard codes and mobile confirmations.",
+  "default_locale": "en",
+  "description": "__MSG_extDescription__",
   "background": { "service_worker": "background.js" },
   "action": {
     "default_icon": "icon128.png",

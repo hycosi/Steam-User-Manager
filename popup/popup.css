@@ -33,6 +33,9 @@ h3 { font-size: 14px; font-weight: 600; }
 /* Compact column: 560 = 24 + 512 + 24. One repeated 16px gap. */
 .tab-mode .app { max-width: 960px; min-height: 100dvh; max-height: none; height: auto; margin-inline: auto; }
 .app-header { min-height: 64px; padding: 0 var(--pad); display: flex; align-items: center; justify-content: space-between; gap: var(--gap); }
+.header-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.lang-button { display: inline-flex; align-items: center; justify-content: center; min-width: 34px; height: 32px; padding: 0 8px; color: var(--muted); background: transparent; border: 1px solid var(--control); border-radius: 8px; font-size: 11px; font-weight: 600; letter-spacing: .04em; }
+.lang-button:hover { background: var(--raised); color: var(--text); }
 .brand { display: inline-flex; align-items: center; gap: 14px; font-size: 14px; font-weight: 600; }
 .brand img { width: 46px; height: 24px; object-fit: contain; filter: grayscale(1) brightness(2); }
 .icon-button { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; padding: 0; color: var(--muted); background: transparent; border: 0; border-radius: 8px; flex-shrink: 0; }

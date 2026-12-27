@@ -1,6 +1,7 @@
 ﻿'use strict';
-importScripts('core.js', 'backup.js', 'jsbn.js', 'rsa.js');
-const C = SUMCore;
+importScripts('i18n.js', 'core.js', 'backup.js', 'jsbn.js', 'rsa.js');
+const C = SUMCore, I = SUMI18n;
+const t = (key, vars) => I.t(key, vars);
 const steamPatterns = C.domains.map(domain => `https://*.${domain}/*`);
 let accounts = {}, ids = {}, tabAccounts = {}, auth = null, lastAuth = null;
 let activeBrowserAccount = null, offset = 0, synced = null, activeRequest = null, changingBrowserCookies = false, retryAuth = null;
@@ -39,9 +40,10 @@ function updateRules() {
 const ready = (async () => {
   await chrome.storage.local.setAccessLevel({accessLevel: 'TRUSTED_CONTEXTS'});
   const [local, session, tabs] = await Promise.all([
-    chrome.storage.local.get(['accounts', 'ids', 'activeBrowserAccount']),
+    chrome.storage.local.get(['accounts', 'ids', 'activeBrowserAccount', 'language']),
     chrome.storage.session.get(['tabAccounts', 'auth', 'lastAuth', 'offset', 'retryAuth']), chrome.tabs.query({})
   ]);
+  I.setLang(local.language ?? I.detectLang());
   accounts = local.accounts || {};
   ids = local.ids || {};
   activeBrowserAccount = local.activeBrowserAccount || null;
@@ -100,18 +102,14 @@ for (const event of [chrome.webRequest.onCompleted, chrome.webRequest.onErrorOcc
   event.addListener(details => requestOwners.delete(details.requestId), {urls: steamPatterns});
 }
 
-const steamErrors = {3: 'Steam временно недоступен.', 5: 'Неверный логин или пароль.', 10: 'Steam временно недоступен.',
-  16: 'Steam временно недоступен.', 18: 'Аккаунт Steam не найден.', 20: 'Steam временно недоступен.',
-  27: 'Время на вход истекло.', 65: 'Неверный код из письма.', 71: 'Код из письма устарел.',
-  84: 'Слишком много попыток. Подождите и попробуйте снова.', 87: 'Слишком много попыток входа. Попробуйте позже.',
-  88: 'Неверный код Steam Guard.'};
+const knownSteamErrors = new Set(['3', '5', '10', '16', '18', '20', '27', '65', '71', '84', '87', '88']);
 // NoConnection, Busy, Timeout and ServiceUnavailable arrive as HTTP 200 with an x-eresult header.
 const transientResults = ['3', '10', '16', '20'];
 // Network trouble and server-side failures may pass on their own; `transient` lets callers retry.
 const transientError = message => Object.assign(new Error(message), {transient: true});
 function steamRequest(id, value, body) {
   const run = async () => {
-    if (!C.isSteamURL(value)) throw new Error('Запрос за пределы Steam отклонён.');
+    if (!C.isSteamURL(value)) throw new Error(t('bg.outsideSteam'));
     activeRequest = id;
     try {
       await updateRules();
@@ -120,8 +118,8 @@ function steamRequest(id, value, body) {
         headers: body === undefined ? {} : {'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8'},
         body: body === undefined ? undefined : new URLSearchParams(body).toString(),
         signal: AbortSignal.timeout(25000)
-      }).catch(() => { throw transientError('Нет связи со Steam. Проверьте подключение к интернету.'); });
-      const text = await response.text().catch(() => { throw transientError('Соединение со Steam прервалось.'); });
+      }).catch(() => { throw transientError(t('bg.noConnection')); });
+      const text = await response.text().catch(() => { throw transientError(t('bg.connectionDropped')); });
       await ruleQueue;
       let data;
       try { data = JSON.parse(text); } catch { data = text; }
@@ -130,7 +128,7 @@ function steamRequest(id, value, body) {
         const endpoint = new URL(value).pathname.replace(/\/$/, '');
         const code = `HTTP ${response.status}${result ? `, EResult ${result}` : ''}`;
         const message = data?.message || data?.response?.extended_error_message ||
-          (steamErrors[result] ? `${steamErrors[result]} (${code})` : `Ошибка Steam ${endpoint} (${code}).`);
+          (knownSteamErrors.has(result) ? `${t(`steam.err.${result}`)} (${code})` : t('bg.steamError', {endpoint, code}));
         throw response.status >= 500 || response.status === 429 || transientResults.includes(result) ?
           transientError(message) : new Error(message);
       }
@@ -151,7 +149,7 @@ const api = async (method, params, get = false) => {
   const input = {input_json: JSON.stringify(params)};
   const data = await steamRequest(auth?.id || null, get ? `${url}?${new URLSearchParams(input)}` : url,
     get ? undefined : input);
-  if (!data || typeof data !== 'object' || !data.response) throw new Error('Неожиданный ответ сервера входа Steam.');
+  if (!data || typeof data !== 'object' || !data.response) throw new Error(t('bg.unexpectedAuth'));
   return data.response;
 };
 async function syncTime() {
@@ -175,9 +173,9 @@ function syncTabs(id) {
   }
 }
 async function openAccountTab(id, url = 'https://steamcommunity.com/my/', active = true) {
-  if (!accounts[id]) throw new Error('Аккаунт не найден.');
+  if (!accounts[id]) throw new Error(t('bg.accountNotFound'));
   const target = new URL(url);
-  if (!['http:', 'https:'].includes(target.protocol) || target.username || target.password) throw new Error('Некорректная ссылка.');
+  if (!['http:', 'https:'].includes(target.protocol) || target.username || target.password) throw new Error(t('bg.invalidUrl'));
   // Bind and install rules BEFORE the first network request.
   const tab = await chrome.tabs.create({url: 'about:blank', active});
   if (C.isSteamURL(url)) {
@@ -246,7 +244,7 @@ async function browserCookies() {
 }
 function switchBrowser(id, reload = true) {
   const run = async () => {
-    if (!accounts[id]) throw new Error('Аккаунт не найден.');
+    if (!accounts[id]) throw new Error(t('bg.accountNotFound'));
     const previous = await browserCookies();
     const previousOwner = activeBrowserAccount, leaving = accounts[previousOwner];
     if (leaving && previousOwner !== id) for (const cookie of previous) {
@@ -268,7 +266,7 @@ function switchBrowser(id, reload = true) {
         if (!cookie.session && cookie.expirationDate) details.expirationDate = cookie.expirationDate;
         if (cookie.partitionKey) details.partitionKey = cookie.partitionKey;
         const result = await chrome.cookies.set(details);
-        if (!result) throw new Error('Не удалось установить cookies Steam.');
+        if (!result) throw new Error(t('bg.cookieSetFailed'));
       }
     }
     try {
@@ -318,7 +316,7 @@ async function authError(error) {
   const retry = {id: auth.id, account: auth.account};
   await cancelAuth();
   retryAuth = retry;
-  await authStatus({success: false, message: error.message || 'Не удалось войти в Steam.'}, login);
+  await authStatus({success: false, message: error.message || t('bg.authFailed')}, login);
 }
 async function beginAuth(id, account, code) {
   await cancelAuth();
@@ -327,14 +325,14 @@ async function beginAuth(id, account, code) {
     .filter(key => account[key] !== accounts[id]?.[key]).map(key => [key, account[key]]));
   auth = {id, account: structuredClone(account), changes, started: Date.now(), generation: crypto.randomUUID()};
   await saveSession();
-  await authStatus({success: false, waiting: true, message: 'Подключение к Steam…'});
+  await authStatus({success: false, waiting: true, message: t('auth.connectingDots')});
   const current = auth;
   try {
     await syncTime().catch(() => {});
     const key = await api('GetPasswordRSAPublicKey', {account_name: account.login}, true);
     if (auth !== current) return;
     const encrypted = RSA.encrypt(account.password, RSA.getPublicKey(key.publickey_mod, key.publickey_exp));
-    if (!encrypted) throw new Error('Не удалось зашифровать пароль Steam.');
+    if (!encrypted) throw new Error(t('bg.encryptFailed'));
     const details = {device_friendly_name: 'Steam User Manager', platform_type: 2};
     const response = await api('BeginAuthSessionViaCredentials', {
       account_name: account.login, encrypted_password: encrypted, encryption_timestamp: key.timestamp,
@@ -343,7 +341,7 @@ async function beginAuth(id, account, code) {
     });
     if (auth !== current) return;
     if (!response.client_id || !response.request_id || !response.steamid) {
-      throw new Error(response.extended_error_message || 'Steam не открыл сессию входа.');
+      throw new Error(response.extended_error_message || t('bg.authNoSession'));
     }
     Object.assign(auth, {client_id: response.client_id, request_id: response.request_id,
       steamid: response.steamid, interval: response.interval || 5, guards: response.allowed_confirmations || []});
@@ -354,11 +352,11 @@ async function beginAuth(id, account, code) {
       await submitCode(code || await C.authCode(account.shared_secret, steamTime()));
     } else if (auth.code_type) {
       await authStatus({success: false, type: auth.code_type === 3 ? 2 : 1,
-        message: auth.code_type === 3 ? 'Введите код Steam Guard или подтвердите вход в приложении Steam.' : 'Введите код из письма Steam.'});
+        message: auth.code_type === 3 ? t('bg.promptGuardCode') : t('bg.promptEmailCode')});
     } else if (guards.includes(4) || guards.includes(5)) {
-      await authStatus({success: false, waiting: true, message: 'Подтвердите вход в приложении Steam или по ссылке из письма.'});
+      await authStatus({success: false, waiting: true, message: t('bg.promptApprove')});
     } else if (!guards.includes(1) && guards.length) {
-      throw new Error('Этот способ подтверждения входа не поддерживается.');
+      throw new Error(t('bg.unsupportedGuard'));
     }
     schedulePoll();
     await pollAuth();
@@ -366,13 +364,13 @@ async function beginAuth(id, account, code) {
 }
 async function submitCode(code) {
   code = code.trim();
-  if (!auth?.client_id || !auth.code_type) throw new Error('Сначала начните вход в Steam.');
+  if (!auth?.client_id || !auth.code_type) throw new Error(t('bg.startAuthFirst'));
   const current = auth;
-  if (!/^[a-z0-9]{5,7}$/i.test(code)) throw new Error('Введите корректный код Steam Guard.');
+  if (!/^[a-z0-9]{5,7}$/i.test(code)) throw new Error(t('bg.invalidGuardCode'));
   await api('UpdateAuthSessionWithSteamGuardCode', {client_id: auth.client_id,
     steamid: auth.steamid, code, code_type: auth.code_type});
   if (auth !== current) return;
-  await authStatus({success: false, waiting: true, message: 'Steam завершает вход…'});
+  await authStatus({success: false, waiting: true, message: t('bg.finishingAuth')});
   schedulePoll();
 }
 async function pollAuth() {
@@ -381,7 +379,7 @@ async function pollAuth() {
   polling = true;
   const current = auth;
   try {
-    if (Date.now() - current.started > 5 * 60 * 1000) throw new Error('Время на вход истекло. Попробуйте снова.');
+    if (Date.now() - current.started > 5 * 60 * 1000) throw new Error(t('bg.authTimedOut'));
     let response;
     try { response = await api('PollAuthSessionStatus', {client_id: current.client_id, request_id: current.request_id}); }
     catch (error) {
@@ -417,15 +415,15 @@ async function finishAuth(current, refreshToken) {
     const data = await steamRequest(id, 'https://login.steampowered.com/jwt/finalizelogin', {
       nonce: refreshToken, sessionid, redir: 'https://steamcommunity.com/login/home/?goto='
     });
-    if (!Array.isArray(data.transfer_info) || !data.transfer_info.length) throw new Error('Steam не вернул данные для входа на сайт.');
+    if (!Array.isArray(data.transfer_info) || !data.transfer_info.length) throw new Error(t('bg.noTransferInfo'));
     for (const transfer of data.transfer_info) {
-      if (!C.isSteamURL(transfer.url) || !new URL(transfer.url).pathname.startsWith('/login/')) throw new Error('Неожиданный адрес входа Steam.');
+      if (!C.isSteamURL(transfer.url) || !new URL(transfer.url).pathname.startsWith('/login/')) throw new Error(t('bg.unexpectedTransferUrl'));
       const result = await steamRequest(id, transfer.url, {...transfer.params, steamID: data.steamID || current.steamid});
-      if (result?.result && Number(result.result) !== 1) throw new Error('Не удалось перенести вход на сайт Steam.');
+      if (result?.result && Number(result.result) !== 1) throw new Error(t('bg.transferFailed'));
     }
     if (auth !== current) return await rollback();
     if (!account.cookies.some(cookie => cookie.name === 'steamLoginSecure' && C.domainMatches('steamcommunity.com', cookie.domain, cookie.hostOnly))) {
-      throw new Error('Steam не выдал cookie сессии сообщества.');
+      throw new Error(t('bg.noSessionCookie'));
     }
     account.steamid = String(current.steamid);
     account.accountid = String(BigInt(account.steamid) - 76561197960265728n);
@@ -455,7 +453,7 @@ async function updateProfile(id) {
   const account = accounts[id];
   if (!account?.accountid) return null;
   const data = await steamRequest(id, `https://steamcommunity.com/miniprofile/${account.accountid}/json`);
-  if (!data?.avatar_url) throw new Error('Steam не вернул данные профиля. Попробуйте позже.');
+  if (!data?.avatar_url) throw new Error(t('bg.profileUnavailable'));
   const profile = {avatar: data.avatar_url, name: data.persona_name, level: data.level};
   if (data.avatar_frame) profile.frame = data.avatar_frame;
   const video = data.profile_background?.['video/webm'] || data.profile_background?.['video/mp4'];
@@ -466,7 +464,7 @@ async function updateProfile(id) {
   return profile;
 }
 async function confirmationParams(account, tag) {
-  if (!account?.identity_secret || !account.steamid || !account.device_id) throw new Error('Сначала добавьте identity_secret и device_id этого аккаунта.');
+  if (!account?.identity_secret || !account.steamid || !account.device_id) throw new Error(t('bg.missingIdentity'));
   const t = steamTime();
   return {p: account.device_id, a: account.steamid, k: await C.confirmationKey(account.identity_secret, t, tag), t, m: 'android', tag};
 }
@@ -475,12 +473,12 @@ async function confirmationRequest(id, operation, item) {
   await syncTime().catch(() => {});
   const params = await confirmationParams(account, operation === 'list' ? 'conf' : operation);
   if (operation !== 'list') {
-    if (!item || !/^\d+$/.test(item.id) || !/^\d+$/.test(item.nonce)) throw new Error('Некорректное подтверждение.');
+    if (!item || !/^\d+$/.test(item.id) || !/^\d+$/.test(item.nonce)) throw new Error(t('bg.invalidConfirmation'));
     Object.assign(params, {op: operation, cid: item.id, ck: item.nonce});
   }
   const path = operation === 'list' ? 'getlist' : 'ajaxop';
   const result = await steamRequest(id, `https://steamcommunity.com/mobileconf/${path}?${new URLSearchParams(params)}`);
-  if (!result?.success) throw new Error(result?.needauth ? 'Сессия Steam истекла. Войдите в аккаунт заново.' : result?.message || 'Steam отклонил запрос подтверждений.');
+  if (!result?.success) throw new Error(result?.needauth ? t('bg.sessionExpired') : result?.message || t('bg.confirmRejected'));
   return result;
 }
 
@@ -495,13 +493,13 @@ function publicAccount(id) {
 function importBackup(document, overwrite) {
   const run = async () => {
     const incoming = await SUMBackup.read(document);
-    if (auth) throw new Error('Завершите текущий вход в Steam перед импортом.');
+    if (auth) throw new Error(t('bg.finishAuthBeforeImport'));
     const plan = SUMBackup.plan(incoming, accounts, overwrite);
     const nextAccounts = {...accounts}, nextIds = {...ids}, updatedIds = [];
     for (const item of plan.entries) {
       if (item.action === 'skip') continue;
       const id = item.existingId || await C.sha1(item.account.login);
-      if (nextAccounts[id] && !item.existingId) throw new Error('Конфликт ID аккаунта. Импорт отменён.');
+      if (nextAccounts[id] && !item.existingId) throw new Error(t('bg.accountIdConflict'));
       nextAccounts[id] = item.account;
       nextIds[item.account.accountid] = id;
       if (item.action === 'update') updatedIds.push(id);
@@ -554,7 +552,7 @@ async function handlePage(message, sender) {
     else if (typeof message.key === 'string' && message.key.length < 8192) {
       if (message.event === 'removeItem') delete values[message.key];
       else if (message.event === 'setItem' && typeof message.value === 'string') values[message.key] = message.value;
-      if (JSON.stringify(values).length > 5 * 1024 * 1024) throw new Error('Превышен размер хранилища аккаунта.');
+      if (JSON.stringify(values).length > 5 * 1024 * 1024) throw new Error(t('bg.storageQuotaExceeded'));
       bucket[key] = values;
     }
     await save(); syncTabs(id);
@@ -585,7 +583,7 @@ async function handleMessage(message, sender) {
   if (message.type === 'authCode') {
     if (!auth) {
       if (retryAuth) { await beginAuth(retryAuth.id, retryAuth.account); return true; }
-      throw new Error('Время на вход истекло. Войдите в аккаунт заново.');
+      throw new Error(t('bg.authExpiredRelogin'));
     }
     try { await submitCode(message.authCode || ''); await pollAuth(); }
     catch (error) { await authStatus({success: false, type: auth?.code_type === 3 ? 2 : 1, message: error.message}); }
@@ -594,19 +592,19 @@ async function handleMessage(message, sender) {
   if (message.type === 'add_acc' || message.type === 'edit_acc') {
     const details = message.data;
     const login = String(details.account_name || '').trim().toLowerCase();
-    if (!/^[a-z0-9_]{1,64}$/.test(login)) throw new Error('Логин Steam может содержать только латинские буквы, цифры и «_».');
+    if (!/^[a-z0-9_]{1,64}$/.test(login)) throw new Error(t('bg.invalidSteamLogin'));
     const existingId = Object.keys(accounts).find(key => accounts[key].login === login);
-    if (message.type === 'add_acc' && existingId && accounts[existingId].accountid) throw new Error('Этот аккаунт уже добавлен.');
-    if (message.type === 'edit_acc' && !existingId) throw new Error('Аккаунт не найден.');
+    if (message.type === 'add_acc' && existingId && accounts[existingId].accountid) throw new Error(t('bg.duplicateAccount'));
+    if (message.type === 'edit_acc' && !existingId) throw new Error(t('bg.accountNotFound'));
     const id = existingId || await C.sha1(login);
     const account = structuredClone(accounts[id] || {login, cookies: [], urls: [], storage: {local: {}, session: {}}});
     for (const key of ['shared_secret', 'identity_secret', 'device_id']) if (key in details) account[key] = details[key] || null;
     for (const secret of [account.shared_secret, account.identity_secret]) if (secret) {
-      try { C.secretBytes(secret); } catch { throw new Error('Некорректный shared_secret или identity_secret.'); }
+      try { C.secretBytes(secret); } catch { throw new Error(t('bg.invalidSecrets')); }
     }
-    if (account.device_id && !/^android:[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(account.device_id)) throw new Error('Некорректный Device ID.');
+    if (account.device_id && !/^android:[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(account.device_id)) throw new Error(t('bg.invalidDeviceId'));
     account.password = details.password || account.password;
-    if (!account.password) throw new Error('Введите пароль Steam.');
+    if (!account.password) throw new Error(t('bg.enterPassword'));
     if (message.type === 'edit_acc' && !details.password && !details.twofacode && details.shared_secret === undefined) {
       accounts[id] = account; await save();
       return {saved: true};
@@ -616,11 +614,11 @@ async function handleMessage(message, sender) {
     return {saved: false};
   }
   const id = ids[message.id], account = accounts[id];
-  if (!account) throw new Error('Аккаунт не найден.');
+  if (!account) throw new Error(t('bg.accountNotFound'));
   switch (message.type) {
     case 'account:details': return {...publicAccount(message.id), steamid: account.steamid, urls: account.urls.map(url => ({...url, steam: C.isSteamURL(url.href)}))};
     case 'guard:code': {
-      if (!account.shared_secret) throw new Error('Добавьте shared_secret или импортируйте maFile этого аккаунта.');
+      if (!account.shared_secret) throw new Error(t('bg.missingSharedSecret'));
       await syncTime().catch(() => {});
       const now = Date.now() / 1000 + offset;
       return {code: await C.authCode(account.shared_secret, now), expiresAt: Date.now() + (30 - now % 30) * 1000};
@@ -634,7 +632,7 @@ async function handleMessage(message, sender) {
       await chrome.windows.create({url: chrome.runtime.getURL(`mobileconf.html?id=${encodeURIComponent(message.id)}`), type: 'popup', width: 580, height: 760}); return true;
     case 'confirm:list': return {login: account.login, ...(await confirmationRequest(id, 'list'))};
     case 'confirm:act':
-      if (!['allow', 'cancel'].includes(message.operation)) throw new Error('Некорректная операция подтверждения.');
+      if (!['allow', 'cancel'].includes(message.operation)) throw new Error(t('bg.invalidConfirmOp'));
       return confirmationRequest(id, message.operation, message.item);
     case 'addHref': {
       const url = new URL(message.href);
@@ -647,7 +645,7 @@ async function handleMessage(message, sender) {
     case 'removeHref': account.urls = account.urls.filter(item => item.n != message.n); await save(); return true;
     case 'clean_db': {
       const url = new URL(account.urls.find(item => item.n == message.n).href);
-      if (!C.isSteamURL(url)) throw new Error('Очистка доступна только для сайтов Steam.');
+      if (!C.isSteamURL(url)) throw new Error(t('bg.cleanSteamOnly'));
       delete account.storage.local[url.origin];
       for (const key of Object.keys(account.storage.session)) if (key.endsWith(`:${url.origin}`)) delete account.storage.session[key];
       account.cookies = account.cookies.filter(cookie => !C.domainMatches(url.hostname, cookie.domain, cookie.hostOnly));
@@ -665,9 +663,12 @@ async function handleMessage(message, sender) {
       if (activeBrowserAccount === id) activeBrowserAccount = null;
       if (auth?.id === id) await cancelAuth();
       await save(); await saveSession(); await updateRules(); return true;
-    default: throw new Error('Неизвестная команда расширения.');
+    default: throw new Error(t('bg.unknownCommand'));
   }
 }
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && changes.language) I.setLang(changes.language.newValue ?? I.detectLang());
+});
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   // Extension notifications are consumed by UI pages, not treated as commands.
   if (['auth', 'active', 'accounts:changed'].includes(message?.type) ||
