@@ -62,7 +62,7 @@ async function refresh() {
     }
     lastStatusKey = confirmations.length ? 'conf.reviewHint' : 'conf.empty';
     status.textContent = t(lastStatusKey);
-  } catch (error) { lastStatusKey = null; status.textContent = error.message; }
+  } catch (error) { confirmations = []; list.replaceChildren(); lastStatusKey = null; status.textContent = error.message; }
   finally { busy = false; controls(); }
 }
 selectAll.addEventListener('change', () => {
@@ -94,5 +94,7 @@ chrome.storage?.onChanged?.addListener((changes, area) => {
     applyLanguage();
   }
 });
+// SUM was locked or unlocked: never keep an account's data on screen while it is locked.
+chrome.runtime.onMessage.addListener(message => { if (message.type === 'vault' && !busy) refresh(); });
 document.querySelector('#refresh').addEventListener('click', refresh);
 refresh();

@@ -169,5 +169,5 @@
       updated: entries.filter(item => item.action === 'update').length, skipped: entries.filter(item => item.action === 'skip').length,
       accounts: entries.map(item => ({login: item.account.login, action: item.action}))}};
   }
-  globalThis.SUMBackup = {read, create, fit, encrypt, decrypt, plan, MAX_BYTES};
+  globalThis.SUMBackup = {read, create, fit, encrypt, decrypt, plan, toBase64, fromBase64, MAX_BYTES};
 })();

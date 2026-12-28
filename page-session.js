@@ -1,16 +1,27 @@
 ﻿/* Packaged MAIN-world content script: no inline scripts, eval or remote code. */
 (() => {
   'use strict';
-  const C = globalThis.SUMCore;
-  let installed = false, jar = [], stores, managed = null;
+  const C = globalThis.SUMCore, MANAGED = Symbol.for('SUM:managed');
+  // A sandboxed document has no storage or cookies to isolate.
+  if (window.origin === 'null') return;
+  const define = (target, name, descriptor) => Object.defineProperty(target, name, {configurable: true, ...descriptor});
+  // about:blank, srcdoc and blob: documents share the origin of the page that created them: use its isolated data.
+  if (!/^https?:$/.test(location.protocol)) {
+    try {
+      const owner = parent !== window ? parent : opener;
+      if (owner?.[MANAGED] !== true) return;
+      for (const name of ['localStorage', 'sessionStorage']) define(window, name, {get: () => owner[name]});
+      define(document, 'cookie', {get: () => owner.document.cookie, set: value => { owner.document.cookie = value; }});
+      define(window, MANAGED, {value: true});
+    } catch {} // The creator belongs to another origin.
+    return;
+  }
+  let installed = false, ready = false, jar = [], stores;
   const pending = [];
   const startupWrites = [];
-  const originalCookie = Object.getOwnPropertyDescriptor(document, 'cookie');
-  const originalStorage = Object.fromEntries(['localStorage', 'sessionStorage'].map(name =>
-    [name, {descriptor: Object.getOwnPropertyDescriptor(window, name), value: window[name]}]));
   const send = payload => {
-    if (managed === null && payload.type !== 'sum:ready') { startupWrites.push(payload); return; }
-    if (managed !== false) window.postMessage({channel: 'SUM:page', payload}, location.origin);
+    if (!ready && payload.type !== 'sum:ready') startupWrites.push(payload);
+    else window.postMessage({channel: 'SUM:page', payload}, location.origin);
   };
   function storageProxy(name, initial) {
     const values = Object.assign(Object.create(null), initial);
@@ -22,7 +33,7 @@
     const write = (key, value) => {
       key = String(key); value = String(value);
       const copy = {...values, [key]: value};
-      if (JSON.stringify(copy).length > 5 * 1024 * 1024) throw new DOMException('Превышен размер хранилища аккаунта.', 'QuotaExceededError');
+      if (JSON.stringify(copy).length > 5 * 1024 * 1024) throw new DOMException('The account storage quota has been exceeded.', 'QuotaExceededError');
       values[key] = value;
       change('setItem', key, value);
     };
@@ -43,18 +54,19 @@
         return true;
       }
     });
-    Object.defineProperty(window, name, {configurable: true, get: () => proxy});
+    define(window, name, {get: () => proxy});
     return values;
   }
   function apply(snapshot) {
     jar = snapshot.cookies || [];
     if (!installed) {
       installed = true;
+      define(window, MANAGED, {value: true});
       stores = {
         localStorage: storageProxy('localStorage', snapshot.localStorage),
         sessionStorage: storageProxy('sessionStorage', snapshot.sessionStorage)
       };
-      Object.defineProperty(document, 'cookie', {configurable: true,
+      define(document, 'cookie', {
         get: () => C.cookiesFor(jar, location.href, true).map(cookie => `${cookie.name}=${cookie.value}`).join('; '),
         set: value => {
           const cookie = C.parseCookie(String(value), location.href, true);
@@ -63,7 +75,7 @@
       });
       // Install before native new-tab navigation to prevent an unbound first request.
       const navigate = event => {
-        if (managed !== true) return;
+        if (!ready) return;
         if (event.defaultPrevented || event.altKey || (event.type === 'auxclick' && event.button !== 1)) return;
         const anchor = event.target.closest?.('a[href]');
         if (!anchor || !C.isSteamURL(anchor.href)) return;
@@ -92,33 +104,39 @@
     if (event.source !== window || event.origin !== location.origin || event.data?.channel !== 'SUM:extension') return;
     const {snapshot, ack} = event.data;
     if (ack) pending.shift();
-    if (snapshot) {
-      managed = true;
-      apply(snapshot);
-      for (const item of startupWrites.splice(0)) {
-        if (item.type === 'sum:cookie') C.putCookie(jar, C.parseCookie(item.value, location.href, true), true);
-        send(item);
-      }
-    } else if (managed === null) {
-      // Ordinary Steam tabs retain their native storage after the worker identifies them.
-      managed = false;
-      if (originalCookie) Object.defineProperty(document, 'cookie', originalCookie);
-      else delete document.cookie;
-      for (const [name, original] of Object.entries(originalStorage)) Object.defineProperty(window, name, original.descriptor);
-      for (const item of startupWrites.splice(0)) {
-        if (item.type === 'sum:cookie') document.cookie = item.value;
-        if (item.type === 'sum:storage') {
-          const native = originalStorage[item.storage].value;
-          if (item.event === 'setItem') native.setItem(item.key, item.value);
-          if (item.event === 'removeItem') native.removeItem(item.key);
-          if (item.event === 'clear') native.clear();
-        }
-      }
-      pending.length = 0;
+    // Ordinary Steam tabs get no snapshot and are never touched.
+    if (!snapshot) return;
+    if (ready) return apply(snapshot);
+    ready = true;
+    const writes = currentWrites(snapshot);
+    pending.push(...writes.filter(item => item.type === 'sum:storage'));
+    apply(snapshot);
+    for (const item of writes) {
+      if (item.type === 'sum:cookie') C.putCookie(jar, C.parseCookie(item.value, location.href, true), true);
+      send(item);
     }
   });
-  // Fail closed during the asynchronous handshake: a page must never read another
-  // account's browser cookies/storage before its own snapshot arrives.
-  apply({cookies: [], localStorage: {}, sessionStorage: {}});
+  // Until its snapshot arrives the page sees empty storage, so a value it wrote for a key that turns out
+  // to exist is only a default. Keep the saved value unless the page removed that key first.
+  function currentWrites(snapshot) {
+    const cleared = {localStorage: new Set(), sessionStorage: new Set()}, all = new Set();
+    pending.length = 0;
+    return startupWrites.splice(0).filter(item => {
+      if (item.type === 'sum:cookie') {
+        const cookie = C.parseCookie(item.value, location.href, true);
+        return cookie && !(C.live(cookie) && snapshot.cookies.some(saved => saved.name === cookie.name));
+      }
+      if (item.type !== 'sum:storage') return true;
+      if (item.event === 'clear') all.add(item.storage);
+      if (item.event === 'removeItem') cleared[item.storage].add(item.key);
+      return item.event !== 'setItem' || all.has(item.storage) || cleared[item.storage].has(item.key) ||
+        !Object.hasOwn(snapshot[item.storage], item.key);
+    });
+  }
+  // The marker arrives with the response of every isolated tab. Fail closed there: the page must never read
+  // the browser's own session before its snapshot arrives. A response without the marker (for example, from a
+  // service worker) is isolated as soon as the snapshot arrives.
+  const marked = performance.getEntriesByType('navigation')[0]?.serverTiming?.some(entry => entry.name === C.MARKER);
+  if (marked) apply({cookies: [], localStorage: {}, sessionStorage: {}});
   send({type: 'sum:ready'});
 })();

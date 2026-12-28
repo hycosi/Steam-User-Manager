@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Steam User Manager</title>
+  <title>SUM – Steam User Manager</title>
   <link rel="icon" href="../icon48.png">
   <script src="layout.js"></script>
   <link rel="stylesheet" href="popup.css">
@@ -15,15 +15,17 @@
     <header class="app-header">
       <a class="brand" href="popup.html" data-i18n-aria="brand.aria" aria-label="Steam User Manager, accounts"><img src="svg/sum.svg" alt="SUM"><span>Steam User Manager</span></a>
       <div class="header-actions">
+        <button id="lock-vault" class="icon-button" type="button" data-i18n-title="header.lock" data-i18n-aria="header.lock" title="Lock" aria-label="Lock" hidden><svg><use href="icons.svg#lock"/></svg></button>
         <button id="lang-toggle" class="lang-button" type="button" data-i18n="lang.button" data-i18n-title="lang.switchTitle" data-i18n-aria="lang.switchTitle" title="Switch language to Russian" aria-label="Switch language to Russian">EN</button>
         <button id="expand" class="icon-button" data-i18n-title="header.expand" data-i18n-aria="header.expand" title="Open in a separate tab" aria-label="Open in a separate tab"><svg><use href="icons.svg#open"/></svg></button>
       </div>
     </header>
-    <nav class="navigation" data-i18n-aria="nav.aria" aria-label="Sections">
+    <nav class="navigation" hidden data-i18n-aria="nav.aria" aria-label="Sections">
       <button class="nav-button" data-view="accounts" aria-current="page" data-i18n="nav.accounts">Accounts</button>
       <button class="nav-button" data-view="backup" data-i18n="nav.backup">Backup</button>
+      <button class="nav-button" data-view="security" data-i18n="nav.security">Security</button>
     </nav>
-    <main id="main">
+    <main id="main" hidden>
       <section id="accounts-view" class="view">
         <div class="title-row"><div><h1 data-i18n="accounts.title">Accounts</h1><p id="account-count" class="muted" data-i18n="accounts.loading">Loading accounts…</p></div><button id="add-account" class="button primary"><svg><use href="icons.svg#plus"/></svg><span data-i18n="accounts.add">Add</span></button></div>
         <div class="search-field"><svg><use href="icons.svg#search"/></svg><input id="search_acc" type="search" data-i18n-aria="accounts.searchLabel" data-i18n-placeholder="accounts.searchPlaceholder" aria-label="Search accounts" placeholder="Search by name or login" autocomplete="off"><kbd>/</kbd></div>
@@ -43,8 +45,36 @@
         </div>
         <section class="backup-inventory"><h2 data-i18n="backup.inventoryTitle">What will be exported</h2><dl id="backup-inventory"></dl></section>
       </section>
+      <section id="security-view" class="view" hidden>
+        <div class="title-row"><div><h2 data-i18n="security.title">Security</h2><p class="muted" data-i18n="security.subtitle">Your data is encrypted with AES-256.</p></div></div>
+        <div class="backup-grid">
+          <section class="backup-block"><div class="section-heading"><svg><use href="icons.svg#lock"/></svg><h2 data-i18n="security.lockTitle">Lock SUM</h2></div><p data-i18n="security.lockText">Closes isolated Steam tabs and asks for the master password. SUM also locks when you close the browser.</p><button id="lock-now" class="button" type="button" data-i18n="security.lockButton">Lock now</button></section>
+          <section class="backup-block"><div class="section-heading"><svg><use href="icons.svg#edit"/></svg><h2 data-i18n="security.changeTitle">Change master password</h2></div><form id="change-form"><label class="field"><span data-i18n="security.current">Current password</span><input id="change-current" type="password" autocomplete="current-password" maxlength="256" required></label><label class="field"><span data-i18n="security.new">New password</span><input id="change-new" type="password" autocomplete="new-password" minlength="8" maxlength="256" required data-i18n-placeholder="gate.passwordHint" placeholder="At least 8 characters"></label><label class="field"><span data-i18n="gate.repeat">Repeat password</span><input id="change-repeat" type="password" autocomplete="new-password" maxlength="256" required></label><p id="change-error" class="field-error" role="alert" hidden></p><button id="change-submit" class="button" type="submit" data-i18n="security.changeButton">Change password</button></form></section>
+        </div>
+        <section class="backup-inventory"><h2 data-i18n="security.dataTitle">Your data</h2><ul class="data-list"><li data-i18n="gate.stores.logins">Steam logins and passwords you enter</li><li data-i18n="gate.stores.guard">Steam Guard secrets you add</li><li data-i18n="gate.stores.sessions">Steam cookies and site data of your accounts</li><li data-i18n="gate.stores.profile">Steam profile names, pictures, levels and your bookmarks</li></ul><p class="muted small" data-i18n="gate.sharing">SUM uses this data to sign you in and to act for you on Steam, and sends it only to Steam. There is no SUM server, analytics or advertising.</p><div class="danger-actions"><a class="text-button" href="https://github.com/hycosi/Steam-User-Manager/blob/main/PRIVACY.md" target="_blank" rel="noreferrer" data-i18n="gate.privacy">Privacy policy</a><button id="erase-all" class="text-button danger" type="button" data-i18n="security.eraseAll">Erase all data</button></div><p class="faint small" data-i18n="security.disclaimer">SUM is an independent project. It is not affiliated with or endorsed by Valve. Steam is a trademark of Valve Corporation.</p></section>
+      </section>
     </main>
-    <footer class="app-footer"><span id="footer-hint" data-i18n="footer.accounts">"Open" — isolated Steam session</span><span id="app-version"></span></footer>
+    <section id="gate" class="gate" hidden>
+      <form id="setup-form" hidden>
+        <h1 data-i18n="gate.setupTitle">Create a master password</h1>
+        <p class="muted" data-i18n="gate.setupText">It encrypts everything SUM saves on this device. You will enter it once after each browser start.</p>
+        <p id="setup-legacy" class="gate-legacy" hidden></p>
+        <div class="gate-disclosure"><h2 data-i18n="gate.storesTitle">What SUM saves on this device</h2><ul class="data-list"><li data-i18n="gate.stores.logins">Steam logins and passwords you enter</li><li data-i18n="gate.stores.guard">Steam Guard secrets you add</li><li data-i18n="gate.stores.sessions">Steam cookies and site data of your accounts</li><li data-i18n="gate.stores.profile">Steam profile names, pictures, levels and your bookmarks</li></ul><p><span data-i18n="gate.sharing">SUM uses this data to sign you in and to act for you on Steam, and sends it only to Steam. There is no SUM server, analytics or advertising.</span> <a href="https://github.com/hycosi/Steam-User-Manager/blob/main/PRIVACY.md" target="_blank" rel="noreferrer" data-i18n="gate.privacy">Privacy policy</a></p></div>
+        <div class="gate-fields"><label class="field"><span data-i18n="gate.password">Master password</span><input id="setup-password" type="password" autocomplete="new-password" minlength="8" maxlength="256" required data-i18n-placeholder="gate.passwordHint" placeholder="At least 8 characters"></label><label class="field"><span data-i18n="gate.repeat">Repeat password</span><input id="setup-repeat" type="password" autocomplete="new-password" maxlength="256" required></label></div>
+        <p class="muted small" data-i18n="gate.noRecovery">A forgotten password cannot be recovered. Keep an exported backup in a safe place.</p>
+        <label class="checkbox-row"><input id="setup-consent" type="checkbox" required><span data-i18n="gate.consent">I agree that SUM saves and uses this data as described.</span></label>
+        <p id="setup-error" class="field-error" role="alert" hidden></p>
+        <button id="setup-submit" class="button primary" type="submit" data-i18n="gate.create">Encrypt and continue</button>
+      </form>
+      <form id="unlock-form" hidden>
+        <h1 data-i18n="gate.unlockTitle">SUM is locked</h1>
+        <p class="muted" data-i18n="gate.unlockText">Enter your master password to open your accounts.</p>
+        <label class="field"><span data-i18n="gate.password">Master password</span><input id="unlock-password" type="password" autocomplete="current-password" maxlength="256" required></label>
+        <p id="unlock-error" class="field-error" role="alert" hidden></p>
+        <div class="gate-actions"><button id="unlock-submit" class="button primary" type="submit" data-i18n="gate.unlock">Unlock</button><button id="forgot-password" class="text-button" type="button" data-i18n="gate.forgot">Forgot password?</button></div>
+      </form>
+    </section>
+    <footer class="app-footer" hidden><span id="footer-hint" data-i18n="footer.accounts">"Open" — isolated Steam session</span><span id="app-version"></span></footer>
   </div>
   <div id="toast" class="toast" role="status" hidden></div>
   <div id="account-menu" class="account-menu" role="menu" hidden></div>

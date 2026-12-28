@@ -4,7 +4,7 @@ const svgNS = 'http://www.w3.org/2000/svg';
 const I = globalThis.SUMI18n;
 const t = (key, vars) => I.t(key, vars);
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-const state = {accounts: [], activeId: null, version: ''};
+const state = {status: null, accounts: [], activeId: null, version: ''};
 let detail = null, editId = null, pendingBackup = null, encryptedBackup = null, previewToken = 0, currentView = 'accounts';
 let guardExpiresAt = 0, guardBusy = false, guardTimer, toastTimer, menuReturnFocus, bookmarkEditN = null, loadError = false;
 const plural = count => I.pluralAccounts(count);
@@ -89,11 +89,39 @@ function render() {
   }
   filterAccounts();
 }
-async function loadState() {loadError = false; Object.assign(state, await request({type: 'ui:state'})); render();}
+async function loadState() {
+  const next = await request({type: 'ui:state'});
+  // Reloading discards everything this page still holds in memory.
+  if (state.status === 'open' && next.status !== 'open') return location.reload();
+  loadError = false; Object.assign(state, next); showGate();
+  if (state.status === 'open') render();
+}
+// Accounts are visible only after the master password was created or entered.
+function showGate() {
+  const open = state.status === 'open', wasHidden = $('#gate').hidden;
+  $('.navigation').hidden = !open; $('#main').hidden = !open; $('.app-footer').hidden = !open; $('#lock-vault').hidden = !open;
+  $('#gate').hidden = open; $('#setup-form').hidden = state.status !== 'setup'; $('#unlock-form').hidden = state.status !== 'locked';
+  $('#setup-legacy').hidden = !state.legacy; $('#setup-legacy').textContent = state.legacy ? t('gate.legacy', {count: plural(state.legacy)}) : '';
+  if (!open && wasHidden) $(state.status === 'locked' ? '#unlock-password' : '#setup-password').focus({preventScroll: true});
+}
+async function submitGate(event, prefix, message, busyKey, idleKey) {
+  event.preventDefault(); const button = $(`#${prefix}-submit`), form = event.target; $(`#${prefix}-error`).hidden = true;
+  button.disabled = true; button.textContent = t(busyKey);
+  try {await request(message()); form.reset(); await start();}
+  catch (error) {errorIn(`#${prefix}-error`, error); $(`#${prefix}-password`).select();}
+  finally {button.disabled = false; button.textContent = t(idleKey);}
+}
+const samePassword = (password, repeat) => {if (password !== repeat) throw new Error(t('gate.mismatch')); return password;};
+async function lock() {
+  if (await confirmAction(t('security.lockConfirmTitle'), t('security.lockConfirmMessage'), t('security.lockButton'))) await request({type: 'vault:lock'});
+}
+async function eraseAll() {
+  if (await confirmAction(t('gate.eraseTitle'), t('gate.eraseMessage'), t('gate.eraseButton'))) {await request({type: 'vault:erase'}); await loadState(); toast(t('security.erased'));}
+}
 function showView(view) {
   currentView = view;
-  $('#accounts-view').hidden = view !== 'accounts'; $('#backup-view').hidden = view !== 'backup';
-  for (const name of ['accounts', 'backup']) {
+  $('#accounts-view').hidden = view !== 'accounts'; $('#backup-view').hidden = view !== 'backup'; $('#security-view').hidden = view !== 'security';
+  for (const name of ['accounts', 'backup', 'security']) {
     const title = $(`#${name}-view .title-row`).querySelector('h1,h2');
     const tag = name === view ? 'H1' : 'H2';
     if (title.tagName !== tag) {
@@ -103,12 +131,13 @@ function showView(view) {
     }
   }
   document.querySelectorAll('[data-view]').forEach(button => {if (button.dataset.view === view) button.setAttribute('aria-current', 'page'); else button.removeAttribute('aria-current');});
-  $('#footer-hint').textContent = t(view === 'accounts' ? 'footer.accounts' : 'footer.backup');
+  $('#footer-hint').textContent = t(`footer.${view}`);
   $('#main').scrollTop = 0; closeMenu();
 }
 function applyLanguage() {
   I.applyDom();
-  $('#footer-hint').textContent = t(currentView === 'accounts' ? 'footer.accounts' : 'footer.backup');
+  if (state.status !== 'open') {if (state.status) showGate(); return;}
+  $('#footer-hint').textContent = t(`footer.${currentView}`);
   if ($('#account-dialog').open) {
     $('#account-form-title').textContent = t(editId ? 'form.editTitle' : 'form.addTitle');
     $('#password').placeholder = t(editId ? 'form.passwordKeepPlaceholder' : 'form.passwordPlaceholder');
@@ -122,7 +151,7 @@ function applyLanguage() {
     renderBookmarks();
   }
   if (pendingBackup) updatePreview();
-  if (state.version || !$('#accounts-list .skeleton-row')) render();
+  render();
 }
 function closeMenu(restoreFocus = false) {$('#account-menu').hidden = true; if (restoreFocus) menuReturnFocus?.focus();}
 function showMenu(account, anchor) {
@@ -220,6 +249,17 @@ async function updatePreview() {
     const count = summary.added + summary.updated; $('#apply-import').textContent = count ? t('backup.importCount', {count: plural(count)}) : t('backup.noNewAccounts'); $('#apply-import').disabled = !count; $('#import-preview').hidden = false;
   } catch (error) {if (token === previewToken) {$('#import-preview').hidden = true; errorIn('#backup-error', error);}}
 }
+// Master password.
+$('#setup-form').addEventListener('submit', event => submitGate(event, 'setup', () => ({type: 'vault:setup',
+  password: samePassword($('#setup-password').value, $('#setup-repeat').value), consent: $('#setup-consent').checked}), 'gate.working', 'gate.create'));
+$('#unlock-form').addEventListener('submit', event => submitGate(event, 'unlock', () => ({type: 'vault:unlock', password: $('#unlock-password').value}), 'gate.unlocking', 'gate.unlock'));
+for (const id of ['#lock-vault', '#lock-now']) $(id).addEventListener('click', () => lock().catch(error => toast(error.message, true)));
+for (const id of ['#forgot-password', '#erase-all']) $(id).addEventListener('click', () => eraseAll().catch(error => toast(error.message, true)));
+$('#change-form').addEventListener('submit', async event => {
+  event.preventDefault(); $('#change-error').hidden = true; $('#change-submit').disabled = true;
+  try {await request({type: 'vault:change', current: $('#change-current').value, password: samePassword($('#change-new').value, $('#change-repeat').value)}); event.target.reset(); toast(t('security.changed'));}
+  catch (error) {errorIn('#change-error', error);} finally {$('#change-submit').disabled = false;}
+});
 // Navigation and account list.
 document.body.classList.toggle('tab-mode', document.documentElement.classList.contains('tab-mode'));
 $('#expand').hidden = document.body.classList.contains('tab-mode');
@@ -321,11 +361,11 @@ document.addEventListener('click', event => {if (!$('#account-menu').contains(ev
 $('#main').addEventListener('scroll', () => closeMenu());
 document.addEventListener('keydown', event => {
   if (!$('#account-menu').hidden) {const buttons = [...$('#account-menu').querySelectorAll('button')], index = buttons.indexOf(document.activeElement); if (event.key === 'Escape') {event.preventDefault(); closeMenu(true);} else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {event.preventDefault(); buttons[event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : (index + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length].focus();} return;}
-  if (event.key === '/' && !['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName) && !document.querySelector('dialog[open]')) {event.preventDefault(); showView('accounts'); $('#search_acc').focus();}
+  if (event.key === '/' && state.status === 'open' && !['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName) && !document.querySelector('dialog[open]')) {event.preventDefault(); showView('accounts'); $('#search_acc').focus();}
 });
 chrome.runtime.onMessage.addListener(message => {
   if (message.type === 'auth') showAuth(message);
-  if (message.type === 'accounts:changed' || message.type === 'active' || message.type === 'refresh') loadState().catch(error => toast(error.message, true));
+  if (message.type === 'accounts:changed' || message.type === 'active' || message.type === 'refresh' || message.type === 'vault') loadState().catch(error => toast(error.message, true));
 });
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && changes.language) {
@@ -337,7 +377,11 @@ chrome.storage.onChanged.addListener((changes, area) => {
   }
 });
 for (let i = 0; i < 3; i++) {const row = node('div', 'skeleton-row'); row.append(node('div', 'skeleton-avatar'), node('div', 'skeleton-text')); $('#accounts-list').append(row);}
-I.loadLang().then(() => {
-  I.applyDom();
-  return Promise.all([loadState(), request({type: 'getAuthState'})]);
-}).then(([, message]) => {if (message && !message.data.success) showAuth(message);}).catch(error => {loadError = true; $('#account-count').textContent = t('accounts.loadFailed'); toast(error.message, true);});
+async function start() {
+  try {
+    await loadState();
+    const message = state.status === 'open' && await request({type: 'getAuthState'});
+    if (message && !message.data.success) showAuth(message);
+  } catch (error) {loadError = true; if (!state.status) $('#main').hidden = false; $('#account-count').textContent = t('accounts.loadFailed'); toast(error.message, true);}
+}
+I.loadLang().then(() => {I.applyDom(); return start();});

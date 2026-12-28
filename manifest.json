@@ -1,19 +1,20 @@
 {
   "manifest_version": 3,
   "minimum_chrome_version": "120",
-  "name": "Steam User Manager",
+  "name": "SUM – Steam User Manager",
   "short_name": "SUM",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "default_locale": "en",
   "description": "__MSG_extDescription__",
+  "homepage_url": "https://github.com/hycosi/Steam-User-Manager",
   "background": { "service_worker": "background.js" },
   "action": {
-    "default_icon": "icon128.png",
+    "default_icon": { "16": "icon16.png", "32": "icon32.png", "48": "icon48.png" },
     "default_popup": "popup/popup.html",
     "default_title": "SUM"
   },
-  "icons": { "16": "icon16.png", "48": "icon48.png", "128": "icon128.png" },
-  "permissions": ["tabs", "storage", "unlimitedStorage", "cookies", "alarms", "webRequest", "declarativeNetRequestWithHostAccess"],
+  "icons": { "16": "icon16.png", "32": "icon32.png", "48": "icon48.png", "128": "icon128.png" },
+  "permissions": ["storage", "unlimitedStorage", "cookies", "alarms", "webRequest", "declarativeNetRequestWithHostAccess"],
   "host_permissions": ["https://*.steamcommunity.com/*", "https://*.steampowered.com/*", "https://*.steam.tv/*"],
   "content_scripts": [
     {
@@ -21,7 +22,8 @@
       "js": ["core.js", "page-session.js"],
       "world": "MAIN",
       "run_at": "document_start",
-      "all_frames": true
+      "all_frames": true,
+      "match_origin_as_fallback": true
     },
     {
       "matches": ["https://*.steamcommunity.com/*", "https://*.steampowered.com/*", "https://*.steam.tv/*"],

@@ -1,6 +1,6 @@
 ﻿'use strict';
-importScripts('i18n.js', 'core.js', 'backup.js', 'jsbn.js', 'rsa.js');
-const C = SUMCore, I = SUMI18n;
+importScripts('i18n.js', 'core.js', 'backup.js', 'vault.js', 'jsbn.js', 'rsa.js');
+const C = SUMCore, I = SUMI18n, V = SUMVault;
 const t = (key, vars) => I.t(key, vars);
 const steamPatterns = C.domains.map(domain => `https://*.${domain}/*`);
 let accounts = {}, ids = {}, tabAccounts = {}, auth = null, lastAuth = null;
@@ -9,8 +9,26 @@ let requestQueue = Promise.resolve(), ruleQueue = Promise.resolve(), switchQueue
 let pollTimer, polling = false;
 let backupQueue = Promise.resolve();
 const requestOwners = new Map();
+// Account data is written to disk only inside this vault. `vaultKey` is null while it is locked or not set up.
+let vault = null, vaultKey = null, legacyAccounts = 0;
+let saveQueue = Promise.resolve(), queuedSave = null, vaultQueue = Promise.resolve();
+const PLAINTEXT_KEYS = ['accounts', 'ids', 'activeBrowserAccount'];
+const CONSENT_VERSION = 1;
 const notify = message => chrome.runtime.sendMessage(message).catch(() => {});
-const save = () => chrome.storage.local.set({accounts, ids, activeBrowserAccount});
+// Calls made while a write is waiting share it: the state is read when the write starts.
+function save() {
+  if (!vaultKey) return Promise.resolve(); // Never replace a locked vault with empty data.
+  if (!queuedSave) {
+    queuedSave = saveQueue.then(async () => {
+      queuedSave = null;
+      if (!vaultKey) return;
+      const sealed = await V.seal({accounts, ids, activeBrowserAccount}, vaultKey, vault);
+      await chrome.storage.local.set({vault: sealed});
+    });
+    saveQueue = queuedSave.catch(() => {});
+  }
+  return queuedSave;
+}
 const saveSession = () => chrome.storage.session.set({tabAccounts, auth, lastAuth, offset, retryAuth});
 
 function updateRules() {
@@ -37,16 +55,11 @@ function updateRules() {
   return result;
 }
 
-const ready = (async () => {
-  await chrome.storage.local.setAccessLevel({accessLevel: 'TRUSTED_CONTEXTS'});
-  const [local, session, tabs] = await Promise.all([
-    chrome.storage.local.get(['accounts', 'ids', 'activeBrowserAccount', 'language']),
-    chrome.storage.session.get(['tabAccounts', 'auth', 'lastAuth', 'offset', 'retryAuth']), chrome.tabs.query({})
-  ]);
-  I.setLang(local.language ?? I.detectLang());
-  accounts = local.accounts || {};
-  ids = local.ids || {};
-  activeBrowserAccount = local.activeBrowserAccount || null;
+// Puts decrypted (or not yet encrypted, version 0.3.0 and older) data into memory.
+function loadAccounts(data) {
+  accounts = data.accounts || {};
+  ids = data.ids || {};
+  activeBrowserAccount = accounts[data.activeBrowserAccount] ? data.activeBrowserAccount : null;
   for (const [id, account] of Object.entries(accounts)) {
     account.cookies = (account.cookies || []).filter(cookie => C.live(cookie) &&
       C.domains.some(domain => C.domainMatches(cookie.domain.replace(/^\./, ''), domain)));
@@ -57,19 +70,125 @@ const ready = (async () => {
     if (account.accountid) ids[account.accountid] = id;
   }
   for (const [accountid, id] of Object.entries(ids)) if (!accounts[id]) delete ids[accountid];
-  tabAccounts = Object.fromEntries(Object.entries(session.tabAccounts || {})
-    .filter(([tab, id]) => tabs.some(item => item.id === Number(tab)) && accounts[id]));
-  auth = session.auth || null;
-  retryAuth = session.retryAuth || null;
-  lastAuth = session.lastAuth || null;
-  offset = session.offset || 0;
-  // Tab ids are reused after a browser restart: drop sessionStorage of tabs that no longer exist.
+}
+// Tab ids are reused after a browser restart: drop sessionStorage of tabs that no longer exist.
+function dropStaleSessions() {
   for (const [id, account] of Object.entries(accounts)) for (const key of Object.keys(account.storage.session)) {
     if (tabAccounts[key.slice(0, key.indexOf(':'))] !== id) delete account.storage.session[key];
   }
+}
+const ready = (async () => {
+  await chrome.storage.local.setAccessLevel({accessLevel: 'TRUSTED_CONTEXTS'});
+  const [local, session, tabs] = await Promise.all([
+    chrome.storage.local.get(['vault', 'accounts', 'language']),
+    chrome.storage.session.get(['vaultKey', 'tabAccounts', 'auth', 'lastAuth', 'offset', 'retryAuth']), chrome.tabs.query({})
+  ]);
+  I.setLang(local.language ?? I.detectLang());
+  vault = local.vault || null;
+  if (!vault) legacyAccounts = Object.values(local.accounts || {}).filter(account => account.accountid).length;
+  // The key outlives the worker, but not the browser session.
+  const data = vault && session.vaultKey ? await V.open(vault, session.vaultKey) : null;
+  if (data) {
+    vaultKey = session.vaultKey;
+    vault = {...vault, iv: undefined, data: undefined};
+    loadAccounts(data);
+    tabAccounts = Object.fromEntries(Object.entries(session.tabAccounts || {})
+      .filter(([tab, id]) => tabs.some(item => item.id === Number(tab)) && accounts[id]));
+    auth = session.auth || null;
+    retryAuth = session.retryAuth || null;
+    lastAuth = session.lastAuth || null;
+    dropStaleSessions();
+  }
+  offset = session.offset || 0;
   await updateRules();
   if (auth) schedulePoll();
 })();
+
+const vaultStatus = () => vaultKey ? 'open' : vault ? 'locked' : 'setup';
+// Vault commands change the key and all accounts at once, so they run one at a time.
+function vaultTask(run) {
+  const result = vaultQueue.then(run);
+  vaultQueue = result.catch(() => {});
+  return result;
+}
+function checkNewPassword(password) {
+  if (typeof password !== 'string' || password.length < V.MIN_PASSWORD) throw new Error(t('vault.passwordTooShort', {count: V.MIN_PASSWORD}));
+  if (password.length > V.MAX_PASSWORD) throw new Error(t('vault.passwordTooLong'));
+}
+async function openVault(key, data) {
+  await chrome.storage.session.set({vaultKey: key});
+  vaultKey = key;
+  vault = {...vault, iv: undefined, data: undefined};
+  legacyAccounts = 0;
+  loadAccounts(data);
+  dropStaleSessions();
+  await chrome.storage.local.remove(PLAINTEXT_KEYS);
+  await syncBrowserSession().catch(console.error);
+  await save(); await updateRules();
+  await notify({type: 'vault'});
+}
+async function setupVault(password, consent) {
+  if (vault) throw new Error(t('vault.alreadySet'));
+  checkNewPassword(password);
+  if (consent !== true) throw new Error(t('vault.consentRequired'));
+  const legacy = await chrome.storage.local.get(PLAINTEXT_KEYS);
+  const data = {accounts: legacy.accounts || {}, ids: legacy.ids || {}, activeBrowserAccount: legacy.activeBrowserAccount || null};
+  const header = V.header(), key = await V.derive(password, header);
+  await chrome.storage.local.set({vault: await V.seal(data, key, header), consent: {version: CONSENT_VERSION, acceptedAt: Date.now()}});
+  // openVault() deletes the unencrypted originals: first make sure the written vault can be read back.
+  const written = (await chrome.storage.local.get('vault')).vault, restored = await V.open(written, key);
+  if (JSON.stringify(restored) !== JSON.stringify(data)) {
+    await chrome.storage.local.remove(['vault', 'consent']);
+    throw new Error(t('vault.writeFailed'));
+  }
+  vault = written;
+  await openVault(key, restored);
+}
+async function unlockVault(password) {
+  if (vaultKey) return;
+  // Memory only holds the header of a vault that was open before: later writes went straight to disk.
+  vault = (await chrome.storage.local.get('vault')).vault || null;
+  if (!vault) throw new Error(t('vault.notSet'));
+  if (!V.valid(vault)) throw new Error(t('vault.damaged'));
+  const key = await V.derive(String(password || ''), vault), data = await V.open(vault, key);
+  if (!data) throw new Error(t('vault.wrongPassword'));
+  await openVault(key, data);
+}
+async function changeVaultPassword(current, password) {
+  if (!vaultKey) throw new Error(t('vault.locked'));
+  if (await V.derive(String(current || ''), vault) !== vaultKey) throw new Error(t('vault.wrongPassword'));
+  checkNewPassword(password);
+  const header = V.header(), key = await V.derive(password, header), previous = {vault, vaultKey};
+  // A queued write reads the key when it starts, so the new header and key must change together.
+  vault = header; vaultKey = key;
+  try { await save(); }
+  catch (error) { ({vault, vaultKey} = previous); throw error; }
+  await chrome.storage.session.set({vaultKey: key});
+}
+// Isolated tabs cannot keep their session without the accounts, so they are closed first.
+async function closeVault() {
+  await Promise.all([switchQueue, backupQueue]);
+  await cancelAuth();
+  for (const tab of Object.keys(tabAccounts)) await chrome.tabs.remove(Number(tab)).catch(() => {});
+  await save();
+  vaultKey = null;
+  accounts = {}; ids = {}; tabAccounts = {}; activeBrowserAccount = null;
+  auth = null; retryAuth = null; lastAuth = null;
+  await chrome.storage.session.remove('vaultKey');
+  await saveSession(); await updateRules();
+}
+async function lockVault() {
+  if (!vaultKey) return;
+  await closeVault();
+  await notify({type: 'vault'});
+}
+async function eraseVault() {
+  if (vaultKey) await closeVault();
+  await saveQueue;
+  await chrome.storage.local.remove(['vault', 'consent', ...PLAINTEXT_KEYS]);
+  vault = null; legacyAccounts = 0;
+  await notify({type: 'vault'});
+}
 
 // Observers see the original response headers; DNR subsequently removes Set-Cookie
 // so a managed tab cannot overwrite the browser's normal Steam session.
@@ -86,9 +205,16 @@ chrome.webRequest.onHeadersReceived.addListener(details => {
   const owner = requestOwners.get(details.requestId) || tabAccounts[details.tabId];
   if (!owner || !accounts[owner]) return;
   let changed = false;
+  const redirect = details.statusCode >= 300 && details.statusCode < 400;
   for (const header of details.responseHeaders || []) {
     if (header.name.toLowerCase() === 'set-cookie') {
-      changed = C.putCookie(accounts[owner].cookies, C.parseCookie(header.value, details.url)) || changed;
+      const cookie = C.parseCookie(header.value, details.url);
+      if (cookie && C.isLoginCookie(cookie)) {
+        // The next hop still carried the old cookie, so its answer must not sign the renewed session out.
+        if (!C.live(cookie) && renewedLogins.has(details.requestId)) continue;
+        if (C.live(cookie) && redirect && details.type === 'main_frame' && tabAccounts[details.tabId]) renewedLogins.add(details.requestId);
+      }
+      changed = C.putCookie(accounts[owner].cookies, cookie) || changed;
     }
   }
   if (changed) {
@@ -98,8 +224,22 @@ chrome.webRequest.onHeadersReceived.addListener(details => {
   }
   }).catch(console.error);
 }, {urls: steamPatterns}, ['responseHeaders', 'extraHeaders']);
+// A redirect is followed before the rules receive the cookie it set. When Steam renews a login this way, the page
+// that follows was requested with the old one: load it again, at most once in a while so it can never loop.
+const renewedLogins = new Set(), reloadedTabs = new Map();
+chrome.webRequest.onResponseStarted.addListener(details => {
+  ready.then(async () => {
+    if (!renewedLogins.has(details.requestId) || details.type !== 'main_frame' || details.method !== 'GET' || details.statusCode >= 300) return;
+    if (Date.now() - (reloadedTabs.get(details.tabId) || 0) < 30000) return;
+    reloadedTabs.set(details.tabId, Date.now());
+    await ruleQueue;
+    if (tabAccounts[details.tabId]) await chrome.tabs.update(details.tabId, {url: details.url});
+  }).catch(console.error);
+}, {urls: steamPatterns});
 for (const event of [chrome.webRequest.onCompleted, chrome.webRequest.onErrorOccurred]) {
-  event.addListener(details => requestOwners.delete(details.requestId), {urls: steamPatterns});
+  event.addListener(details => {
+    ready.then(() => { requestOwners.delete(details.requestId); renewedLogins.delete(details.requestId); });
+  }, {urls: steamPatterns});
 }
 
 const knownSteamErrors = new Set(['3', '5', '10', '16', '18', '20', '27', '65', '71', '84', '87', '88']);
@@ -193,7 +333,7 @@ chrome.tabs.onRemoved.addListener(tabId => {
       for (const key of Object.keys(account.storage.session)) if (key.startsWith(`${tabId}:`)) delete account.storage.session[key];
       await save();
     }
-    delete tabAccounts[tabId]; await saveSession(); await updateRules();
+    delete tabAccounts[tabId]; reloadedTabs.delete(tabId); await saveSession(); await updateRules();
   }).catch(console.error);
 });
 chrome.tabs.onCreated.addListener(tab => {
@@ -211,7 +351,7 @@ chrome.tabs.onCreated.addListener(tab => {
 const REGULAR_STORE = '0';
 async function browserCookieChanged({cookie, removed, cause}) {
   // An 'overwrite' removal is always followed by the event that sets the new value.
-  if (changingBrowserCookies || cause === 'overwrite' || cookie.storeId !== REGULAR_STORE) return;
+  if (!vaultKey || changingBrowserCookies || cause === 'overwrite' || cookie.storeId !== REGULAR_STORE) return;
   if (!C.domains.some(domain => C.domainMatches(cookie.domain.replace(/^\./, ''), domain))) return;
   // Signing out in an ordinary tab only ends the browser's session, not the saved one.
   if (removed && C.isLoginCookie(cookie)) return;
@@ -230,14 +370,30 @@ async function adoptBrowserSession(steamid) {
   const id = Object.keys(accounts).find(key => accounts[key].steamid === steamid) || null;
   if (activeBrowserAccount === id) return;
   activeBrowserAccount = id;
-  if (id) {
-    for (const cookie of await browserCookies()) {
-      if ((C.cookieOwner(cookie) || steamid) === steamid) C.putCookie(accounts[id].cookies, cookie);
-    }
-  }
+  if (id) mergeBrowserCookies(accounts[id], await browserCookies());
   await save(); await updateRules();
   if (id) syncTabs(id);
   await notify({type: 'active', id: accounts[id]?.accountid || null});
+}
+function mergeBrowserCookies(account, cookies) {
+  for (const cookie of cookies) {
+    if ((C.cookieOwner(cookie) || account.steamid) !== account.steamid) continue;
+    // Isolated tabs renew the saved login too: do not go back to an older token.
+    const saved = C.isLoginCookie(cookie) && account.cookies.find(item => item.name === cookie.name &&
+      item.domain.replace(/^\./, '') === cookie.domain.replace(/^\./, '') && item.path === cookie.path);
+    if (saved && C.tokenExpiry(saved) > C.tokenExpiry(cookie)) continue;
+    C.putCookie(account.cookies, cookie);
+  }
+}
+// Changes made in ordinary tabs while the vault was locked were not observed.
+async function syncBrowserSession() {
+  const cookies = await browserCookies(), logins = cookies.filter(cookie => C.cookieOwner(cookie));
+  const login = logins.find(cookie => cookie.name === 'steamLoginSecure' &&
+    C.domainMatches('steamcommunity.com', cookie.domain, cookie.hostOnly)) || logins[0];
+  if (!login) return; // Signing out only ends the browser's session.
+  const active = accounts[activeBrowserAccount], owner = C.cookieOwner(login);
+  if (owner === active?.steamid) mergeBrowserCookies(active, cookies);
+  else await adoptBrowserSession(owner);
 }
 async function browserCookies() {
   return (await Promise.all(C.domains.map(domain => chrome.cookies.getAll({domain, storeId: REGULAR_STORE})))).flat();
@@ -504,6 +660,7 @@ function importBackup(document, overwrite) {
       nextIds[item.account.accountid] = id;
       if (item.action === 'update') updatedIds.push(id);
     }
+    if (!vaultKey) throw new Error(t('vault.locked'));
     const previous = {accounts, ids, activeBrowserAccount};
     accounts = nextAccounts; ids = nextIds;
     // Import only changes extension data. The global browser cookie jar is not replaced.
@@ -563,7 +720,22 @@ async function handleMessage(message, sender) {
   await ready;
   const trusted = sender.id === chrome.runtime.id && sender.url?.startsWith(chrome.runtime.getURL(''));
   if (!trusted) return handlePage(message, sender);
+  switch (message.type) {
+    case 'vault:setup': await vaultTask(() => setupVault(message.password, message.consent)); return true;
+    case 'vault:unlock': await vaultTask(() => unlockVault(message.password)); return true;
+    case 'vault:change': await vaultTask(() => changeVaultPassword(message.current, message.password)); return true;
+    case 'vault:lock': await vaultTask(lockVault); return true;
+    case 'vault:erase': await vaultTask(eraseVault); return true;
+  }
+  if (message.type === 'ui:state' && !vaultKey) return {
+    status: vaultStatus(), legacy: legacyAccounts, accounts: [], activeId: null, version: chrome.runtime.getManifest().version
+  };
+  if (!vaultKey) {
+    if (message.type === 'getAuthState') return null;
+    throw new Error(t('vault.locked'));
+  }
   if (message.type === 'ui:state') return {
+    status: 'open',
     accounts: Object.keys(ids).map(publicAccount), activeId: accounts[activeBrowserAccount]?.accountid || null,
     version: chrome.runtime.getManifest().version
   };
@@ -671,7 +843,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
 });
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   // Extension notifications are consumed by UI pages, not treated as commands.
-  if (['auth', 'active', 'accounts:changed'].includes(message?.type) ||
+  if (['auth', 'active', 'accounts:changed', 'vault'].includes(message?.type) ||
       (message?.type === 'refresh' && message.data !== undefined)) return;
   // The page that sent the command shows its error next to the control that caused it.
   handleMessage(message, sender).then(respond).catch(error => respond({error: error.message}));

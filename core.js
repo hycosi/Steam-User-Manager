@@ -2,6 +2,7 @@
 (() => {
   'use strict';
   const domains = ['steamcommunity.com', 'steampowered.com', 'steam.tv'];
+  const MARKER = 'sum-managed';
   const domainMatches = (host, domain, hostOnly = false) => {
     domain = domain.replace(/^\./, '').toLowerCase();
     host = host.toLowerCase();
@@ -74,6 +75,13 @@
   const isLoginCookie = cookie => /^steam(LoginSecure|Refresh_steam)$/.test(cookie.name);
   const cookieOwner = cookie => isLoginCookie(cookie) &&
     /^(\d{17})(?:%7C%7C|\|\|)/i.exec(cookie.value)?.[1] || null;
+  // Expiry of the token inside a login cookie, or 0 when it cannot be read.
+  function tokenExpiry(cookie) {
+    try {
+      const payload = decodeURIComponent(cookie.value).split('||')[1].split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+      return Number(JSON.parse(atob(payload)).exp) || 0;
+    } catch { return 0; }
+  }
   const escapeRegex = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   function cookieRules(jar, condition, startId = 1) {
     const hosts = new Set([...domains, 'store.steampowered.com', 'login.steampowered.com',
@@ -94,7 +102,9 @@
             priority: host.split('.').length * 10000 + Math.min(path.length, 4000) * 2 + (subdomains ? 0 : 1),
             action: {type: 'modifyHeaders',
               requestHeaders: [value ? {header: 'cookie', operation: 'set', value} : {header: 'cookie', operation: 'remove'}],
-              responseHeaders: [{header: 'set-cookie', operation: 'remove'}]},
+              // The Server-Timing entry tells page-session.js, before any page script runs, that this tab is isolated.
+              responseHeaders: [{header: 'set-cookie', operation: 'remove'},
+                {header: 'server-timing', operation: 'append', value: MARKER}]},
             condition: {resourceTypes: ['main_frame', 'sub_frame', 'stylesheet', 'script', 'image', 'font',
               'object', 'xmlhttprequest', 'ping', 'csp_report', 'media', 'websocket', 'other'],
               ...condition, regexFilter: `^https://${subdomains ? '(?:[^./]+\\.)+' : ''}${escapeRegex(host)}${escapeRegex(path)}${boundary}`}});
@@ -134,5 +144,5 @@
       byte => byte.toString(16).padStart(2, '0')).join('');
   }
   globalThis.SUMCore = {domains, domainMatches, pathMatches, isSteamURL, live, cookiesFor, parseCookie,
-    putCookie, isLoginCookie, cookieOwner, cookieRules, secretBytes, authCode, confirmationKey, sha1};
+    putCookie, isLoginCookie, cookieOwner, tokenExpiry, cookieRules, MARKER, secretBytes, authCode, confirmationKey, sha1};
 })();
