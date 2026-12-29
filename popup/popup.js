@@ -6,7 +6,7 @@ const t = (key, vars) => I.t(key, vars);
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const state = {status: null, accounts: [], activeId: null, version: ''};
 let detail = null, editId = null, pendingBackup = null, encryptedBackup = null, previewToken = 0, currentView = 'accounts';
-let guardExpiresAt = 0, guardBusy = false, guardTimer, toastTimer, menuReturnFocus, bookmarkEditN = null, loadError = false;
+let guardExpiresAt = 0, guardBusy = false, guardTimer, toastTimer, menuReturnFocus, bookmarkEditN = null, loadError = false, preferPassword = false, unlockMode = null;
 const plural = count => I.pluralAccounts(count);
 const icon = name => {
   const svg = document.createElementNS(svgNS, 'svg'), use = document.createElementNS(svgNS, 'use');
@@ -94,7 +94,22 @@ async function loadState() {
   // Reloading discards everything this page still holds in memory.
   if (state.status === 'open' && next.status !== 'open') return location.reload();
   loadError = false; Object.assign(state, next); showGate();
-  if (state.status === 'open') render();
+  if (state.status === 'open') {render(); renderSecurity();}
+}
+function renderSecurity() {
+  const {pin, restart, timeout} = state.settings;
+  $('#pin-enabled').checked = pin; $('#pin-options').hidden = !pin; $('#pin-restart').checked = restart; $('#lock-timeout').value = String(timeout);
+}
+// One field takes the PIN or, if there is none or the user prefers it, the master password.
+function showUnlockMode() {
+  const mode = state.pin && !preferPassword ? 'pin' : 'password', input = $('#unlock-password');
+  const text = (selector, key) => {$(selector).dataset.i18n = key; $(selector).textContent = t(key);};
+  text('#unlock-text', mode === 'pin' ? 'gate.unlockPinText' : 'gate.unlockText'); text('#unlock-label', mode === 'pin' ? 'pin.label' : 'gate.password');
+  text('#unlock-switch', mode === 'pin' ? 'gate.usePassword' : 'gate.usePin');
+  $('#unlock-switch').hidden = !state.pin; $('#forgot-password').hidden = mode === 'pin';
+  input.autocomplete = mode === 'pin' ? 'off' : 'current-password';
+  if (unlockMode !== mode) input.value = '';
+  unlockMode = mode;
 }
 // Accounts are visible only after the master password was created or entered.
 function showGate() {
@@ -102,13 +117,18 @@ function showGate() {
   $('.navigation').hidden = !open; $('#main').hidden = !open; $('.app-footer').hidden = !open; $('#lock-vault').hidden = !open;
   $('#gate').hidden = open; $('#setup-form').hidden = state.status !== 'setup'; $('#unlock-form').hidden = state.status !== 'locked';
   $('#setup-legacy').hidden = !state.legacy; $('#setup-legacy').textContent = state.legacy ? t('gate.legacy', {count: plural(state.legacy)}) : '';
+  if (state.status === 'locked') showUnlockMode();
   if (!open && wasHidden) $(state.status === 'locked' ? '#unlock-password' : '#setup-password').focus({preventScroll: true});
 }
 async function submitGate(event, prefix, message, busyKey, idleKey) {
   event.preventDefault(); const button = $(`#${prefix}-submit`), form = event.target; $(`#${prefix}-error`).hidden = true;
   button.disabled = true; button.textContent = t(busyKey);
   try {await request(message()); form.reset(); await start();}
-  catch (error) {errorIn(`#${prefix}-error`, error); $(`#${prefix}-password`).select();}
+  catch (error) {
+    // Too many wrong attempts turn the PIN off: ask for the master password instead.
+    if (prefix === 'unlock') await loadState().catch(() => {});
+    errorIn(`#${prefix}-error`, error); $(`#${prefix}-password`).select();
+  }
   finally {button.disabled = false; button.textContent = t(idleKey);}
 }
 const samePassword = (password, repeat) => {if (password !== repeat) throw new Error(t('gate.mismatch')); return password;};
@@ -252,13 +272,34 @@ async function updatePreview() {
 // Master password.
 $('#setup-form').addEventListener('submit', event => submitGate(event, 'setup', () => ({type: 'vault:setup',
   password: samePassword($('#setup-password').value, $('#setup-repeat').value), consent: $('#setup-consent').checked}), 'gate.working', 'gate.create'));
-$('#unlock-form').addEventListener('submit', event => submitGate(event, 'unlock', () => ({type: 'vault:unlock', password: $('#unlock-password').value}), 'gate.unlocking', 'gate.unlock'));
+$('#unlock-form').addEventListener('submit', event => submitGate(event, 'unlock', () => ({type: 'vault:unlock', [unlockMode]: $('#unlock-password').value}), 'gate.unlocking', 'gate.unlock'));
 for (const id of ['#lock-vault', '#lock-now']) $(id).addEventListener('click', () => lock().catch(error => toast(error.message, true)));
 for (const id of ['#forgot-password', '#erase-all']) $(id).addEventListener('click', () => eraseAll().catch(error => toast(error.message, true)));
 $('#change-form').addEventListener('submit', async event => {
   event.preventDefault(); $('#change-error').hidden = true; $('#change-submit').disabled = true;
   try {await request({type: 'vault:change', current: $('#change-current').value, password: samePassword($('#change-new').value, $('#change-repeat').value)}); event.target.reset(); toast(t('security.changed'));}
   catch (error) {errorIn('#change-error', error);} finally {$('#change-submit').disabled = false;}
+});
+$('#unlock-switch').addEventListener('click', () => {preferPassword = !preferPassword; $('#unlock-error').hidden = true; showUnlockMode(); $('#unlock-password').focus();});
+// PIN and automatic lock. The controls always show what was actually saved.
+async function applySecurity(message, done) {
+  try {await request(message); await loadState(); toast(t(done));}
+  catch (error) {renderSecurity(); toast(error.message, true);}
+}
+function choosePin() {$('#pin-form').reset(); $('#pin-error').hidden = true; openDialog('#pin-dialog'); $('#pin-value').focus();}
+$('#pin-enabled').addEventListener('change', () => {
+  if (state.settings.pin) return applySecurity({type: 'vault:pin', pin: null}, 'security.pinRemoved');
+  renderSecurity(); choosePin();
+});
+$('#pin-change').addEventListener('click', choosePin);
+$('#pin-restart').addEventListener('change', event => applySecurity({type: 'vault:pin-restart', restart: event.target.checked}, 'security.saved'));
+$('#lock-timeout').addEventListener('change', event => applySecurity({type: 'vault:timeout', timeout: Number(event.target.value)}, 'security.saved'));
+$('#pin-form').addEventListener('submit', async event => {
+  event.preventDefault(); $('#pin-error').hidden = true; $('#pin-submit').disabled = true;
+  try {
+    if ($('#pin-value').value !== $('#pin-repeat').value) throw new Error(t('pin.mismatch'));
+    await request({type: 'vault:pin', pin: $('#pin-value').value, restart: state.settings.restart}); event.target.reset(); $('#pin-dialog').close(); await loadState(); toast(t('security.pinSaved'));
+  } catch (error) {errorIn('#pin-error', error);} finally {$('#pin-submit').disabled = false;}
 });
 // Navigation and account list.
 document.body.classList.toggle('tab-mode', document.documentElement.classList.contains('tab-mode'));
@@ -377,6 +418,14 @@ chrome.storage.onChanged.addListener((changes, area) => {
   }
 });
 for (let i = 0; i < 3; i++) {const row = node('div', 'skeleton-row'); row.append(node('div', 'skeleton-avatar'), node('div', 'skeleton-text')); $('#accounts-list').append(row);}
+// Only what the user does here postpones the automatic lock, background updates do not.
+let lastActivity = 0;
+function activity() {
+  if (Date.now() - lastActivity < 20000) return;
+  lastActivity = Date.now(); chrome.runtime.sendMessage({type: 'ui:activity'}).catch(() => {});
+}
+for (const type of ['pointerdown', 'keydown', 'wheel']) document.addEventListener(type, activity, {capture: true, passive: true});
+activity();
 async function start() {
   try {
     await loadState();

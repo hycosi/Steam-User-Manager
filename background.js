@@ -11,6 +11,9 @@ let backupQueue = Promise.resolve();
 const requestOwners = new Map();
 // Account data is written to disk only inside this vault. `vaultKey` is null while it is locked or not set up.
 let vault = null, vaultKey = null, legacyAccounts = 0;
+// `timeout` is in minutes, 0 keeps SUM open until the browser closes. `pin` holds the key derived from the PIN, never the PIN itself.
+const DEFAULT_SETTINGS = {timeout: 0, pin: null}, TIMEOUTS = [0, 5, 15, 30, 60, 240];
+let settings = DEFAULT_SETTINGS;
 let saveQueue = Promise.resolve(), queuedSave = null, vaultQueue = Promise.resolve();
 const PLAINTEXT_KEYS = ['accounts', 'ids', 'activeBrowserAccount'];
 const CONSENT_VERSION = 1;
@@ -22,7 +25,7 @@ function save() {
     queuedSave = saveQueue.then(async () => {
       queuedSave = null;
       if (!vaultKey) return;
-      const sealed = await V.seal({accounts, ids, activeBrowserAccount}, vaultKey, vault);
+      const sealed = await V.seal({accounts, ids, activeBrowserAccount, settings}, vaultKey, vault);
       await chrome.storage.local.set({vault: sealed});
     });
     saveQueue = queuedSave.catch(() => {});
@@ -59,6 +62,7 @@ function updateRules() {
 function loadAccounts(data) {
   accounts = data.accounts || {};
   ids = data.ids || {};
+  settings = {...DEFAULT_SETTINGS, ...data.settings};
   activeBrowserAccount = accounts[data.activeBrowserAccount] ? data.activeBrowserAccount : null;
   for (const [id, account] of Object.entries(accounts)) {
     account.cookies = (account.cookies || []).filter(cookie => C.live(cookie) &&
@@ -102,6 +106,7 @@ const ready = (async () => {
   offset = session.offset || 0;
   await updateRules();
   if (auth) schedulePoll();
+  if (vaultKey && settings.timeout && !await chrome.alarms.get('sum-lock')) armAutoLock();
 })();
 
 const vaultStatus = () => vaultKey ? 'open' : vault ? 'locked' : 'setup';
@@ -115,6 +120,58 @@ function checkNewPassword(password) {
   if (typeof password !== 'string' || password.length < V.MIN_PASSWORD) throw new Error(t('vault.passwordTooShort', {count: V.MIN_PASSWORD}));
   if (password.length > V.MAX_PASSWORD) throw new Error(t('vault.passwordTooLong'));
 }
+// The PIN does not encrypt accounts. It encrypts the vault key, in browser memory or, if the PIN has to work after a restart, on disk.
+async function storePin() {
+  const {pin} = settings, target = pin && (pin.restart ? 'session' : 'local');
+  const sealed = pin && {...await V.seal(vaultKey, pin.key, pin), failures: 0};
+  for (const area of ['session', 'local']) if (area !== target) await chrome.storage[area].remove('pin');
+  if (target) await chrome.storage[target].set({pin: sealed});
+}
+async function storedPin() {
+  for (const area of [chrome.storage.session, chrome.storage.local]) {
+    const {pin} = await area.get('pin');
+    if (V.valid(pin) && pin.failures < V.PIN_ATTEMPTS) return {area, pin};
+  }
+  return null;
+}
+async function keyFromPin(value) {
+  const stored = await storedPin();
+  if (!stored) throw new Error(t('vault.pinUnavailable'));
+  // Counted before the check, so stopping the worker does not give extra attempts.
+  const {area, pin} = stored, failures = pin.failures + 1;
+  await area.set({pin: {...pin, failures}});
+  const key = await V.open(pin, await V.derive(String(value), pin));
+  if (typeof key === 'string') return key;
+  if (failures < V.PIN_ATTEMPTS) throw new Error(t('vault.wrongPin', {count: V.PIN_ATTEMPTS - failures}));
+  await area.remove('pin');
+  throw new Error(t('vault.pinBlocked'));
+}
+async function changeSettings(change) {
+  if (!vaultKey) throw new Error(t('vault.locked'));
+  const previous = settings;
+  settings = {...settings, ...change};
+  try { await save(); await storePin(); }
+  catch (error) { settings = previous; throw error; }
+  armAutoLock();
+}
+async function setPin(value, restart) {
+  if (!vaultKey) throw new Error(t('vault.locked'));
+  if (value === null) return changeSettings({pin: null});
+  if (typeof value !== 'string' || value.length < V.MIN_PIN) throw new Error(t('vault.pinTooShort', {count: V.MIN_PIN}));
+  if (value.length > V.MAX_PASSWORD) throw new Error(t('vault.passwordTooLong'));
+  const header = V.header();
+  await changeSettings({pin: {...header, key: await V.derive(value, header), restart: restart !== false}});
+}
+// Starts the countdown again. Called when the user does something in SUM and when an isolated tab closes.
+function armAutoLock() {
+  const done = vaultKey && settings.timeout ? chrome.alarms.create('sum-lock', {delayInMinutes: settings.timeout}) : chrome.alarms.clear('sum-lock');
+  done.catch(console.error);
+}
+// Locking closes isolated tabs, so it never happens on its own while the user has one open.
+async function autoLock() {
+  if (Object.keys(tabAccounts).length || auth) return armAutoLock();
+  await lockVault();
+}
 async function openVault(key, data) {
   await chrome.storage.session.set({vaultKey: key});
   vaultKey = key;
@@ -125,6 +182,9 @@ async function openVault(key, data) {
   await chrome.storage.local.remove(PLAINTEXT_KEYS);
   await syncBrowserSession().catch(console.error);
   await save(); await updateRules();
+  // Also makes the PIN available again after the master password was needed.
+  await storePin().catch(console.error);
+  armAutoLock();
   await notify({type: 'vault'});
 }
 async function setupVault(password, consent) {
@@ -144,14 +204,15 @@ async function setupVault(password, consent) {
   vault = written;
   await openVault(key, restored);
 }
-async function unlockVault(password) {
+async function unlockVault({password, pin}) {
   if (vaultKey) return;
   // Memory only holds the header of a vault that was open before: later writes went straight to disk.
   vault = (await chrome.storage.local.get('vault')).vault || null;
   if (!vault) throw new Error(t('vault.notSet'));
   if (!V.valid(vault)) throw new Error(t('vault.damaged'));
-  const key = await V.derive(String(password || ''), vault), data = await V.open(vault, key);
-  if (!data) throw new Error(t('vault.wrongPassword'));
+  const withPin = pin !== undefined;
+  const key = withPin ? await keyFromPin(pin) : await V.derive(String(password || ''), vault), data = await V.open(vault, key);
+  if (!data) throw new Error(t(withPin ? 'vault.pinUnavailable' : 'vault.wrongPassword'));
   await openVault(key, data);
 }
 async function changeVaultPassword(current, password) {
@@ -164,6 +225,7 @@ async function changeVaultPassword(current, password) {
   try { await save(); }
   catch (error) { ({vault, vaultKey} = previous); throw error; }
   await chrome.storage.session.set({vaultKey: key});
+  await storePin(); // The PIN has to open the new key.
 }
 // Isolated tabs cannot keep their session without the accounts, so they are closed first.
 async function closeVault() {
@@ -173,7 +235,8 @@ async function closeVault() {
   await save();
   vaultKey = null;
   accounts = {}; ids = {}; tabAccounts = {}; activeBrowserAccount = null;
-  auth = null; retryAuth = null; lastAuth = null;
+  auth = null; retryAuth = null; lastAuth = null; settings = DEFAULT_SETTINGS;
+  armAutoLock();
   await chrome.storage.session.remove('vaultKey');
   await saveSession(); await updateRules();
 }
@@ -185,7 +248,8 @@ async function lockVault() {
 async function eraseVault() {
   if (vaultKey) await closeVault();
   await saveQueue;
-  await chrome.storage.local.remove(['vault', 'consent', ...PLAINTEXT_KEYS]);
+  await chrome.storage.local.remove(['vault', 'consent', 'pin', ...PLAINTEXT_KEYS]);
+  await chrome.storage.session.remove('pin');
   vault = null; legacyAccounts = 0;
   await notify({type: 'vault'});
 }
@@ -333,6 +397,7 @@ chrome.tabs.onRemoved.addListener(tabId => {
       for (const key of Object.keys(account.storage.session)) if (key.startsWith(`${tabId}:`)) delete account.storage.session[key];
       await save();
     }
+    if (tabAccounts[tabId]) armAutoLock();
     delete tabAccounts[tabId]; reloadedTabs.delete(tabId); await saveSession(); await updateRules();
   }).catch(console.error);
 });
@@ -604,6 +669,7 @@ async function finishAuth(current, refreshToken) {
 }
 chrome.alarms.onAlarm.addListener(alarm => {
   if (alarm.name === 'sum-auth') ready.then(pollAuth).catch(authError);
+  if (alarm.name === 'sum-lock') ready.then(() => vaultTask(autoLock)).catch(console.error);
 });
 async function updateProfile(id) {
   const account = accounts[id];
@@ -722,20 +788,26 @@ async function handleMessage(message, sender) {
   if (!trusted) return handlePage(message, sender);
   switch (message.type) {
     case 'vault:setup': await vaultTask(() => setupVault(message.password, message.consent)); return true;
-    case 'vault:unlock': await vaultTask(() => unlockVault(message.password)); return true;
+    case 'vault:unlock': await vaultTask(() => unlockVault(message)); return true;
     case 'vault:change': await vaultTask(() => changeVaultPassword(message.current, message.password)); return true;
+    case 'vault:pin': await vaultTask(() => setPin(message.pin, message.restart)); return true;
+    case 'vault:pin-restart': await vaultTask(() => changeSettings({pin: settings.pin && {...settings.pin, restart: message.restart !== false}})); return true;
+    case 'vault:timeout':
+      if (!TIMEOUTS.includes(message.timeout)) throw new Error(t('bg.unknownCommand'));
+      await vaultTask(() => changeSettings({timeout: message.timeout})); return true;
+    case 'ui:activity': armAutoLock(); return true;
     case 'vault:lock': await vaultTask(lockVault); return true;
     case 'vault:erase': await vaultTask(eraseVault); return true;
   }
   if (message.type === 'ui:state' && !vaultKey) return {
-    status: vaultStatus(), legacy: legacyAccounts, accounts: [], activeId: null, version: chrome.runtime.getManifest().version
+    status: vaultStatus(), pin: Boolean(vault && await storedPin()), legacy: legacyAccounts, accounts: [], activeId: null, version: chrome.runtime.getManifest().version
   };
   if (!vaultKey) {
     if (message.type === 'getAuthState') return null;
     throw new Error(t('vault.locked'));
   }
   if (message.type === 'ui:state') return {
-    status: 'open',
+    status: 'open', settings: {timeout: settings.timeout, pin: Boolean(settings.pin), restart: settings.pin?.restart !== false},
     accounts: Object.keys(ids).map(publicAccount), activeId: accounts[activeBrowserAccount]?.accountid || null,
     version: chrome.runtime.getManifest().version
   };

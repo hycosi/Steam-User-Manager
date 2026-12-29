@@ -2,7 +2,7 @@ English | [Русский](#политика-конфиденциальност�
 
 # Privacy Policy
 
-**SUM – Steam User Manager**, a browser extension. Effective 28 December 2026.
+**SUM – Steam User Manager**, a browser extension. Effective 29 December 2026.
 
 SUM has no server. It has no analytics, no advertising and no tracking. The developer never receives your data.
 
@@ -18,6 +18,8 @@ SUM saves the following on your device, only after you agree to it on the first 
 ## How it is protected
 
 All of this is encrypted on your device with AES-256-GCM. The key is derived from your master password with PBKDF2-SHA256 (600,000 iterations). The password itself is never saved. While SUM is unlocked, the key is kept in the browser's memory; it is removed when you lock SUM or close the browser. A forgotten password cannot be recovered.
+
+If you turn on the optional PIN, SUM also keeps a copy of the key encrypted with that PIN. By default this copy is only in the browser's memory and disappears when the browser closes. If you turn off "Ask for the master password after a browser restart", the copy is saved on your device; someone who copies your browser files could then guess a short PIN. The PIN itself is never saved. Turning the PIN off or erasing the data deletes the copy.
 
 Only your interface language and the date of your consent are stored without encryption.
 
@@ -55,7 +57,7 @@ SUM is an independent project. It is not affiliated with or endorsed by Valve. S
 
 # Политика конфиденциальности
 
-**SUM – Steam User Manager**, расширение для браузера. Действует с 28 декабря 2026 года.
+**SUM – Steam User Manager**, расширение для браузера. Действует с 29 декабря 2026 года.
 
 У SUM нет сервера, аналитики, рекламы и слежки. Разработчик никогда не получает ваши данные.
 
@@ -71,6 +73,8 @@ SUM сохраняет на вашем устройстве следующие �
 ## Как они защищены
 
 Все эти данные зашифрованы на вашем устройстве алгоритмом AES-256-GCM. Ключ получается из мастер-пароля через PBKDF2-SHA256 (600 000 итераций). Сам пароль не сохраняется. Пока SUM разблокирован, ключ находится в памяти браузера; он удаляется, когда вы блокируете SUM или закрываете браузер. Забытый пароль восстановить нельзя.
+
+Если вы включите необязательный PIN-код, SUM дополнительно хранит копию ключа, зашифрованную этим PIN-кодом. По умолчанию копия находится только в памяти браузера и исчезает при его закрытии. Если выключить «Запрашивать мастер-пароль после перезапуска браузера», копия сохраняется на вашем устройстве; тогда тот, кто скопирует файлы браузера, сможет подобрать короткий PIN-код. Сам PIN-код не сохраняется. При отключении PIN-кода или удалении данных копия стирается.
 
 Без шифрования хранятся только язык интерфейса и дата вашего согласия.
 

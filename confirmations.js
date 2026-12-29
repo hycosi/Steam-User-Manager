@@ -96,5 +96,13 @@ chrome.storage?.onChanged?.addListener((changes, area) => {
 });
 // SUM was locked or unlocked: never keep an account's data on screen while it is locked.
 chrome.runtime.onMessage.addListener(message => { if (message.type === 'vault' && !busy) refresh(); });
+// Only what the user does here postpones the automatic lock, background updates do not.
+let lastActivity = 0;
+function activity() {
+  if (Date.now() - lastActivity < 20000) return;
+  lastActivity = Date.now(); chrome.runtime.sendMessage({type: 'ui:activity'}).catch(() => {});
+}
+for (const type of ['pointerdown', 'keydown', 'wheel']) document.addEventListener(type, activity, {capture: true, passive: true});
+activity();
 document.querySelector('#refresh').addEventListener('click', refresh);
 refresh();

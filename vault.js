@@ -2,7 +2,7 @@
 (() => {
   'use strict';
   const {toBase64, fromBase64} = SUMBackup;
-  const VERSION = 1, KDF = 'PBKDF2-SHA256', ITERATIONS = 600000, MIN_PASSWORD = 8, MAX_PASSWORD = 256;
+  const VERSION = 1, KDF = 'PBKDF2-SHA256', ITERATIONS = 600000, MIN_PASSWORD = 8, MAX_PASSWORD = 256, MIN_PIN = 4, PIN_ATTEMPTS = 5;
   const valid = vault => vault?.version === VERSION && vault.kdf === KDF && Number.isInteger(vault.iterations) &&
     vault.iterations > 0 && vault.iterations <= 5000000 && [vault.salt, vault.iv, vault.data].every(value => typeof value === 'string');
   // The public part of a vault. A new salt makes the same password produce a different key.
@@ -26,5 +26,5 @@
       return JSON.parse(new TextDecoder().decode(data));
     } catch { return null; }
   }
-  globalThis.SUMVault = {valid, header, derive, seal, open, MIN_PASSWORD, MAX_PASSWORD};
+  globalThis.SUMVault = {valid, header, derive, seal, open, MIN_PASSWORD, MAX_PASSWORD, MIN_PIN, PIN_ATTEMPTS};
 })();

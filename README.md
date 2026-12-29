@@ -16,6 +16,7 @@ The interface supports **English** and **Russian** (auto-detected from the brows
 - **Account bookmarks:** up to 18 links per account, with site data clearing for Steam URLs.
 - **Backup:** export and import all accounts in a single JSON file with a preview before applying and optional password encryption.
 - **Master password:** everything SUM saves is encrypted on your device. You enter it once after each browser start.
+- **PIN and automatic lock:** unlock with a short PIN instead of the master password, and lock SUM after a chosen time.
 
 ## Installation
 
@@ -37,6 +38,8 @@ The interface supports **English** and **Russian** (auto-detected from the brows
 | Refresh avatar, name, and background | Circular arrows icon next to **Open**, or **⋯** → **Refresh profile**. |
 | Re-login | Sign-in icon to the left of the avatar, **⋯** menu, or **Re-login** in the account details dialog. |
 | Steam Guard, bookmarks, management | Click the account's name or avatar. |
+| Unlock with a PIN | **Security** → **Use a PIN**. By default the master password is still asked once after a browser restart. |
+| Lock automatically | **Security** → **Lock automatically**. SUM never locks by itself while isolated Steam tabs are open. |
 | Lock, change the master password, erase all data | **Security**, or the padlock in the header to lock. |
 | Switch language | Click **EN / RU** in the top-right header. |
 
@@ -49,6 +52,7 @@ The interface supports **English** and **Russian** (auto-detected from the brows
 ## Security and Limitations
 
 - Accounts, passwords, secrets, and sessions are stored only in encrypted form: `AES-256-GCM`, with a key derived from the master password (`PBKDF2-SHA256`, 600,000 iterations). The key stays in browser memory until you lock SUM or close the browser. Encryption does not protect against malware running on your computer while SUM is unlocked.
+- The PIN does not replace the master password: it encrypts the key. By default the encrypted key is kept only in browser memory. If you turn off **Ask for the master password after a browser restart**, it is saved on disk, and someone who copies your browser profile could guess a short PIN. After 5 wrong attempts the PIN stops working until you enter the master password.
 - Locking closes isolated tabs. If you sign in to a saved account in a normal tab while SUM is locked, the new session is picked up after unlocking.
 - Data is sent only to Steam. See the [Privacy Policy](PRIVACY.md).
 - Signing out in a normal Steam tab or signing in to another account does not overwrite the previous main account's saved session. However, if Steam revokes the session token server-side upon sign-out, you will need **Re-login**. If the new account is already in your list, it becomes the main browser account. Incognito sign-ins do not affect the main profile.
@@ -84,6 +88,7 @@ This project is not affiliated with Valve or Steam. Use on your own accounts at 
 - **Ссылки аккаунта:** до 18 закладок на аккаунт, очистка данных сайтов Steam.
 - **Резервная копия:** экспорт и импорт всех аккаунтов одним JSON-файлом с предварительным просмотром и необязательным шифрованием паролем.
 - **Мастер-пароль:** всё, что хранит SUM, зашифровано на вашем устройстве. Вводить его нужно один раз после запуска браузера.
+- **PIN-код и автоблокировка:** открывайте SUM коротким PIN-кодом вместо мастер-пароля и блокируйте его через выбранное время.
 
 ### Установка
 
@@ -105,6 +110,8 @@ This project is not affiliated with Valve or Steam. Use on your own accounts at 
 | Обновить аватар, ник и фон | Иконка с круговыми стрелками рядом с **Открыть** или **⋯** → **Обновить профиль**. |
 | Войти заново | Иконка входа слева от аватара, пункт меню **⋯** или кнопка в карточке аккаунта. |
 | Steam Guard, ссылки, управление | Нажмите на имя или аватар аккаунта. |
+| Входить по PIN-коду | **Защита** → **Использовать PIN-код**. По умолчанию после перезапуска браузера один раз запрашивается мастер-пароль. |
+| Блокировать автоматически | **Защита** → **Блокировать автоматически**. Пока открыты изолированные вкладки Steam, SUM сам не блокируется. |
 | Заблокировать, сменить мастер-пароль, стереть данные | Раздел **Защита**; заблокировать можно и замком в шапке. |
 | Переключить язык | Нажмите **EN / RU** в правом верхнем углу окна. |
 
@@ -117,6 +124,7 @@ This project is not affiliated with Valve or Steam. Use on your own accounts at 
 ### Безопасность и ограничения
 
 - Аккаунты, пароли, секреты и сессии хранятся только в зашифрованном виде: `AES-256-GCM`, ключ получается из мастер-пароля (`PBKDF2-SHA256`, 600 000 итераций). Ключ остаётся в памяти браузера, пока вы не заблокируете SUM или не закроете браузер. Шифрование не защищает от вредоносных программ на компьютере, пока SUM разблокирован.
+- PIN-код не заменяет мастер-пароль: им зашифрован ключ. По умолчанию зашифрованный ключ хранится только в памяти браузера. Если выключить «Запрашивать мастер-пароль после перезапуска браузера», он сохраняется на диск, и тот, кто скопирует профиль браузера, сможет подобрать короткий PIN-код. После 5 неверных попыток PIN-код не работает, пока вы не введёте мастер-пароль.
 - При блокировке изолированные вкладки закрываются. Если войти в сохранённый аккаунт в обычной вкладке, пока SUM заблокирован, новая сессия подхватится после разблокировки.
 - Данные передаются только Steam. См. [политику конфиденциальности](PRIVACY.md#политика-конфиденциальности).
 - Если выйти в обычной вкладке Steam или войти под другим аккаунтом, расширение не меняет сохранённую сессию прежнего основного аккаунта. Но если сам Steam при выходе отзовёт её, понадобится **Войти заново**. Если новый аккаунт есть в списке, основным станет он. Вход в режиме инкогнито на основной профиль не влияет.

@@ -3,7 +3,7 @@
   "minimum_chrome_version": "120",
   "name": "SUM – Steam User Manager",
   "short_name": "SUM",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "default_locale": "en",
   "description": "__MSG_extDescription__",
   "homepage_url": "https://github.com/hycosi/Steam-User-Manager",
